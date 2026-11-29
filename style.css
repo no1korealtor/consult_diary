@@ -1596,6 +1596,63 @@
             transform: translateY(-1px);
         }
 
+        /* 아빠 관리자 2단 탭 (출결·생활 vs 학습관리) */
+        .dad-subnav-container {
+            display: flex;
+            gap: 8px;
+            width: 100%;
+            margin: 14px 0 16px 0;
+            padding: 6px;
+            background: #f1f5f9;
+            border-radius: 18px;
+            box-sizing: border-box;
+            border: 1px solid #e2e8f0;
+        }
+
+        .dad-subnav-btn {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 10px 12px;
+            border: none;
+            border-radius: 14px;
+            background: transparent;
+            color: #64748b;
+            font-size: 14px;
+            font-weight: bold;
+            font-family: 'Jua', 'Nunito', sans-serif;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .dad-subnav-btn span {
+            font-size: 16px;
+        }
+
+        .dad-subnav-btn:hover {
+            color: #1e293b;
+            background: rgba(255, 255, 255, 0.6);
+        }
+
+        .dad-subnav-btn.active {
+            background: white;
+            color: #ff5277;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+            transform: translateY(-1px);
+        }
+
+        @media (max-width: 480px) {
+            .dad-subnav-btn {
+                font-size: 12.5px;
+                padding: 9px 6px;
+            }
+            .dad-subnav-btn span {
+                font-size: 14px;
+            }
+        }
+
         /* ===================================================
            아람이 보물상자 & 보상 플랜 (퀘스트 & 인벤토리)
            =================================================== */
