@@ -86,7 +86,8 @@ const UniversalReviewManager = (function() {
         let isMastered = newStreak >= 4; // 4회 연속 정답 시 숙달 완료
 
         const intervalDays = calculateNextInterval(newStreak, isCorrect);
-        const nextDate = new Date(now.getTime() + intervalDays * 24 * 60 * 60 * 1000);
+        // item.nextReviewAt이 명시적으로 주어지면(예: 과거 동기화 시 즉시 복습 출제) 해당 값 사용
+        const nextDate = item.nextReviewAt ? new Date(item.nextReviewAt) : new Date(now.getTime() + intervalDays * 24 * 60 * 60 * 1000);
 
         const updated = {
             ...prev,

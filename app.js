@@ -675,24 +675,28 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                             ? matched.answer 
                             : (options.indexOf(detailObj.answer) >= 0 ? options.indexOf(detailObj.answer) : 0);
 
-                        // 아직 로컬에 없는 과거 오답이거나, 오답 기록이 있는 경우 동기화
+                        // 과거 오답 동기화 시: nextReviewAt을 과거 시점으로 지정하여 '오늘 즉시 복습 대기'에 바로 뜨도록 설정
                         const isCorrect = !!detailObj.isCorrect;
-                        if (!isCorrect && !localRecords[quizId]) {
-                            UniversalReviewManager.recordAttempt({
-                                id: quizId,
-                                quizType: row.subject === 'EXAM_QUIZ' ? 'EXAM' : 'COMMON',
-                                subject: (matched && matched.subject) ? matched.subject : (detailObj.subject || (row.subject === 'EXAM_QUIZ' ? '기말' : '상식')),
-                                unit: (matched && matched.unit) ? matched.unit : (detailObj.unit || ''),
-                                category: (matched && matched.category) ? matched.category : (detailObj.category || '기출'),
-                                question: question,
-                                options: options,
-                                answer: answerIdx,
-                                explanation: detailObj.explanation || (matched ? matched.explanation : ''),
-                                chosen: detailObj.chosen,
-                                isCorrect: false,
-                                user: userNickname
-                            });
-                            changed = true;
+                        if (!isCorrect) {
+                            // 이미 기록이 있더라도 nextReviewAt이 미래로 밀려있으면 즉시 복습 가능하게 보정
+                            if (!localRecords[quizId] || new Date(localRecords[quizId].nextReviewAt) > new Date()) {
+                                UniversalReviewManager.recordAttempt({
+                                    id: quizId,
+                                    quizType: row.subject === 'EXAM_QUIZ' ? 'EXAM' : 'COMMON',
+                                    subject: (matched && matched.subject) ? matched.subject : (detailObj.subject || (row.subject === 'EXAM_QUIZ' ? '기말' : '상식')),
+                                    unit: (matched && matched.unit) ? matched.unit : (detailObj.unit || ''),
+                                    category: (matched && matched.category) ? matched.category : (detailObj.category || '기출'),
+                                    question: question,
+                                    options: options,
+                                    answer: answerIdx,
+                                    explanation: detailObj.explanation || (matched ? matched.explanation : ''),
+                                    chosen: detailObj.chosen,
+                                    isCorrect: false,
+                                    nextReviewAt: new Date(Date.now() - 60000).toISOString(), // 1분 전(과거)으로 설정하여 즉시 복습 출제
+                                    user: userNickname
+                                });
+                                changed = true;
+                            }
                         }
                     });
 
