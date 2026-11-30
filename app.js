@@ -818,21 +818,17 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         function getExamQuestions() {
-            return currentExamSubject === '전체'
-                ? EXAM_QUIZ_POOL
-                : EXAM_QUIZ_POOL.filter(q => q.subject === currentExamSubject);
+            return EXAM_QUIZ_POOL;
         }
 
         function renderExamQuiz(container) {
-            const subjects = ['전체', '과학', '역사'];
             const questions = getExamQuestions();
             if (currentExamIndex >= questions.length) currentExamIndex = 0;
             const quiz = questions[currentExamIndex];
             if (!quiz) {
-                container.innerHTML = '<div class="exam-quiz-card">아직 등록된 문제가 없습니다.</div>';
+                container.innerHTML = `<section class="exam-quiz-card"><div class="exam-heading">📚 기말고사 대비</div><p class="exam-subtitle">기존 과학·역사 워크북 내용으로 만든 복습 퀴즈</p><div style="text-align:center; padding:30px 10px; color:#64748b; font-size:15px; font-weight:bold;">아직 등록된 문제가 없습니다.</div><p class="exam-note">※ 기말고사 퀴즈는 일반상식 퀴즈의 50원 적립과 별도로 기록됩니다.</p></section>`;
                 return;
             }
-            const subjectButtons = subjects.map(sub => `<button type="button" class="exam-filter-btn ${currentExamSubject === sub ? 'active' : ''}" onclick="setExamSubject('${sub}')">${sub}</button>`).join('');
             const optionsHtml = quiz.options.map((opt, idx) => {
                 let cls = 'exam-option-btn';
                 if (isExamAnswerSubmitted && idx === quiz.answer) cls += ' correct';
@@ -841,7 +837,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 return `<button type="button" class="${cls}" onclick="selectExamOption(${idx})" ${isExamAnswerSubmitted ? 'disabled' : ''}><span>${idx+1}</span>${escapeHtml(opt)}</button>`;
             }).join('');
             const feedback = isExamAnswerSubmitted ? `<div class="exam-feedback ${selectedExamOption === quiz.answer ? 'correct' : 'wrong'}"><strong>${selectedExamOption === quiz.answer ? '정답이에요! 🎉' : '아쉬워요. 정답을 확인해 봐요.'}</strong><p>정답: ${escapeHtml(quiz.options[quiz.answer])}</p><p>${escapeHtml(quiz.explanation)}</p><button type="button" class="exam-next-btn" onclick="nextExamQuiz()">다음 문제 ▶</button></div>` : `<button type="button" class="exam-check-btn" onclick="submitExamAnswer()" ${selectedExamOption === null ? 'disabled' : ''}>정답 확인하기</button>`;
-            container.innerHTML = `<section class="exam-quiz-card"><div class="exam-heading">📚 기말고사 대비</div><p class="exam-subtitle">기존 과학·역사 워크북 내용으로 만든 복습 퀴즈</p><div class="exam-filters">${subjectButtons}</div><div class="exam-meta"><span>${quiz.subject} · ${escapeHtml(quiz.unit)}</span><span>${currentExamIndex + 1} / ${questions.length}</span></div><div class="exam-category">${escapeHtml(quiz.category)}</div><div class="exam-question">${escapeHtml(quiz.question)}</div><div class="exam-options">${optionsHtml}</div>${feedback}<p class="exam-note">※ 기말고사 퀴즈는 일반상식 퀴즈의 50원 적립과 별도로 기록됩니다.</p></section>`;
+            container.innerHTML = `<section class="exam-quiz-card"><div class="exam-heading">📚 기말고사 대비</div><p class="exam-subtitle">기존 과학·역사 워크북 내용으로 만든 복습 퀴즈</p><div class="exam-meta"><span>${quiz.subject} · ${escapeHtml(quiz.unit)}</span><span>${currentExamIndex + 1} / ${questions.length}</span></div><div class="exam-category">${escapeHtml(quiz.category)}</div><div class="exam-question">${escapeHtml(quiz.question)}</div><div class="exam-options">${optionsHtml}</div>${feedback}<p class="exam-note">※ 기말고사 퀴즈는 일반상식 퀴즈의 50원 적립과 별도로 기록됩니다.</p></section>`;
         }
 
         function setExamSubject(subject) {

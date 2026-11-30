@@ -2765,7 +2765,7 @@
 /* 기말고사 대비 퀴즈: 일반상식/적립 시스템과 분리 */
 .exam-quiz-card{width:100%;max-width:480px;margin:0 auto 30px;box-sizing:border-box;background:rgba(255,255,255,.97);border:2px solid #e9d5ff;border-radius:28px;padding:24px 20px;box-shadow:0 12px 30px rgba(109,40,217,.10)}
 .exam-heading{font:26px 'Jua',sans-serif;color:#6d28d9;text-align:center}.exam-subtitle{margin:7px 0 18px;text-align:center;color:#64748b;font-size:13px}
-.exam-filters{display:flex;gap:8px;margin-bottom:18px}.exam-filter-btn{flex:1;padding:9px 8px;border-radius:12px;background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;box-shadow:none;font-size:14px}.exam-filter-btn.active{background:#7c3aed;color:white;border-color:#7c3aed}
+.exam-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:18px}.exam-filter-btn{flex:1 1 calc(25% - 6px);min-width:54px;padding:8px 6px;border-radius:12px;background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;box-shadow:none;font-size:13px;font-weight:bold;text-align:center}.exam-filter-btn.active{background:#7c3aed;color:white;border-color:#7c3aed}
 .exam-meta{display:flex;justify-content:space-between;gap:8px;color:#64748b;font-size:12px;margin-bottom:10px}.exam-category{display:inline-block;background:#fef3c7;color:#92400e;border-radius:20px;padding:5px 10px;font-size:12px;font-weight:bold;margin-bottom:12px}
 .exam-question{color:#1e293b;font:20px/1.55 'Jua',sans-serif;margin:3px 0 18px;word-break:keep-all}.exam-options{display:flex;flex-direction:column;gap:9px}
 .exam-option-btn{width:100%;display:flex;align-items:center;gap:11px;text-align:left;padding:13px 14px;background:#fff;color:#334155;border:1.5px solid #e2e8f0;border-radius:14px;box-shadow:none;font-size:15px;line-height:1.45}
