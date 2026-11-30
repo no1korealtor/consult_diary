@@ -259,6 +259,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 }
                 loadMyHistory();
                 loadHabitRecords();
+                syncReviewHistoryFromSupabase();
             }
         }
 
@@ -365,6 +366,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             loadMyHistory();
             loadWords();
             loadHabitRecords();
+            syncReviewHistoryFromSupabase();
         }
 
         function logout() {
@@ -625,7 +627,95 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         // ===================================================
         // 🔁 오늘의 복습 렌더링 로직 (Universal Review Module)
         // ===================================================
+        let isReviewSyncing = false;
+        let hasReviewSynced = false;
+
+        async function syncReviewHistoryFromSupabase() {
+            if (isReviewSyncing || hasReviewSynced || !userNickname || typeof UniversalReviewManager === 'undefined') return;
+            isReviewSyncing = true;
+            try {
+                // Supabase study_logs에서 해당 사용자의 과거 퀴즈 기록 로드
+                const { data, error } = await supabaseClient
+                    .from('study_logs')
+                    .select('*')
+                    .eq('creator', userNickname)
+                    .in('subject', ['COMMON_QUIZ', 'EXAM_QUIZ', 'REVIEW_QUIZ'])
+                    .order('created_at', { ascending: true })
+                    .limit(300);
+
+                if (!error && Array.isArray(data) && data.length > 0) {
+                    const localRecords = UniversalReviewManager.loadRecords(userNickname);
+                    let changed = false;
+
+                    data.forEach(row => {
+                        let detailObj = null;
+                        if (row.detail) {
+                            try {
+                                detailObj = (typeof row.detail === 'string') ? JSON.parse(row.detail) : row.detail;
+                            } catch (e) {}
+                        }
+                        if (!detailObj) return;
+
+                        // 질문 및 오답 여부 확인
+                        const question = detailObj.question || '';
+                        if (!question) return;
+
+                        // 기존 풀(COMMON_QUIZ_POOL, EXAM_QUIZ_POOL)에서 일치하는 원본 퀴즈 찾기
+                        let matched = null;
+                        if (typeof COMMON_QUIZ_POOL !== 'undefined') {
+                            matched = COMMON_QUIZ_POOL.find(q => q.question === question || question.includes(q.question.substring(0, 30)));
+                        }
+                        if (!matched && typeof EXAM_QUIZ_POOL !== 'undefined') {
+                            matched = EXAM_QUIZ_POOL.find(q => q.question === question || question.includes(q.question.substring(0, 30)));
+                        }
+
+                        const quizId = detailObj.questionId || (matched ? matched.id : `SYNC_${row.id}`);
+                        const options = (matched && matched.options) ? matched.options : (detailObj.options || [detailObj.answer, detailObj.chosen].filter(Boolean));
+                        const answerIdx = (matched && matched.answer !== undefined) 
+                            ? matched.answer 
+                            : (options.indexOf(detailObj.answer) >= 0 ? options.indexOf(detailObj.answer) : 0);
+
+                        // 아직 로컬에 없는 과거 오답이거나, 오답 기록이 있는 경우 동기화
+                        const isCorrect = !!detailObj.isCorrect;
+                        if (!isCorrect && !localRecords[quizId]) {
+                            UniversalReviewManager.recordAttempt({
+                                id: quizId,
+                                quizType: row.subject === 'EXAM_QUIZ' ? 'EXAM' : 'COMMON',
+                                subject: (matched && matched.subject) ? matched.subject : (detailObj.subject || (row.subject === 'EXAM_QUIZ' ? '기말' : '상식')),
+                                unit: (matched && matched.unit) ? matched.unit : (detailObj.unit || ''),
+                                category: (matched && matched.category) ? matched.category : (detailObj.category || '기출'),
+                                question: question,
+                                options: options,
+                                answer: answerIdx,
+                                explanation: detailObj.explanation || (matched ? matched.explanation : ''),
+                                chosen: detailObj.chosen,
+                                isCorrect: false,
+                                user: userNickname
+                            });
+                            changed = true;
+                        }
+                    });
+
+                    hasReviewSynced = true;
+                    if (changed && currentMainTab === 'review') {
+                        renderCard();
+                    }
+                } else {
+                    hasReviewSynced = true;
+                }
+            } catch (err) {
+                console.error('[syncReviewHistoryFromSupabase] error:', err);
+            } finally {
+                isReviewSyncing = false;
+            }
+        }
+
         function renderReviewQuiz(container) {
+            // 과거 DB 기록 동기화 1회 자동 실행
+            if (!hasReviewSynced && !isReviewSyncing) {
+                syncReviewHistoryFromSupabase();
+            }
+
             const summary = typeof UniversalReviewManager !== 'undefined'
                 ? UniversalReviewManager.getReviewSummary(userNickname)
                 : { dueCount: 0, totalWrongItems: 0, masteredCount: 0, subjectStats: {} };
