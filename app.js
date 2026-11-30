@@ -3278,7 +3278,6 @@ async function insertStudyLog(subject, content, detail) {
                 ${renderDadRewardManagerHtml()}
                 `}
             `;
-            `;
 
             container.innerHTML = html;
         }
