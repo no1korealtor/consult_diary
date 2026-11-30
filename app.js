@@ -306,17 +306,28 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         function showNameModal() {
-            const modalHtml = `
-                <div class="modal-overlay" id="name-modal-overlay">
-                    <div class="name-modal">
-                        <h2>비밀번호를 입력해주세요 🔒</h2>
-                        <input type="password" id="nickname-input" class="name-input" placeholder="비밀번호 4자리" onkeypress="if(event.key === 'Enter') saveNickname()">
-                        <button class="name-btn" onclick="saveNickname()">로그인 💖</button>
+            const overlay = document.getElementById('name-modal-overlay');
+            if (overlay) {
+                overlay.classList.remove('hidden');
+                const input = document.getElementById('nickname-input');
+                if (input) {
+                    input.value = '';
+                    input.focus();
+                }
+            } else {
+                const modalHtml = `
+                    <div class="modal-overlay" id="name-modal-overlay">
+                        <div class="name-modal">
+                            <h2>비밀번호를 입력해주세요 🔒</h2>
+                            <input type="password" id="nickname-input" class="name-input" placeholder="비밀번호 4자리" onkeypress="if(event.key === 'Enter') saveNickname()">
+                            <button class="name-btn" onclick="saveNickname()">로그인 💖</button>
+                        </div>
                     </div>
-                </div>
-            `;
-            document.body.insertAdjacentHTML('beforeend', modalHtml);
-            document.getElementById('nickname-input').focus();
+                `;
+                document.body.insertAdjacentHTML('beforeend', modalHtml);
+                const input = document.getElementById('nickname-input');
+                if (input) input.focus();
+            }
         }
 
         function saveNickname() {
@@ -341,7 +352,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             loadStats();
 
             const overlay = document.getElementById('name-modal-overlay');
-            if (overlay) overlay.remove();
+            if (overlay) overlay.classList.add('hidden');
             
             const todayStr = new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
             updateHeader(todayStr);

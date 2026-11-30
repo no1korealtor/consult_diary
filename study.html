@@ -22,7 +22,7 @@
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js"></script>
     
-    <link rel="stylesheet" href="style.css?v=20261130_fixsyntax">
+    <link rel="stylesheet" href="style.css?v=20261130_stable01">
 
 </head>
 
@@ -66,11 +66,20 @@
 
     <div id="history-container" class="history-section hidden"></div>
 
+    <!-- 로그인 (비밀번호 입력) 모달 -->
+    <div class="modal-overlay hidden" id="name-modal-overlay">
+        <div class="name-modal">
+            <h2>비밀번호를 입력해주세요 🔒</h2>
+            <input type="password" id="nickname-input" class="name-input" placeholder="비밀번호 4자리" onkeypress="if(event.key === 'Enter') saveNickname()">
+            <button type="button" class="name-btn" onclick="saveNickname()">로그인 💖</button>
+        </div>
+    </div>
 
 
-    <script src="quiz-data.js?v=20261130_fixsyntax" defer></script>
-    <script src="review-engine.js?v=20261130_fixsyntax" defer></script>
-    <script src="app.js?v=20261130_fixsyntax" defer></script>
+
+    <script src="quiz-data.js?v=20261130_stable01" defer></script>
+    <script src="review-engine.js?v=20261130_stable01" defer></script>
+    <script src="app.js?v=20261130_stable01" defer></script>
 
 
 
