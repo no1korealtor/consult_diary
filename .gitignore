@@ -52,3 +52,9 @@ env/
 *.bak
 scratch/*.png
 scratch/clean_page_*.png
+
+# Heavy build artifacts & binaries
+scratch/
+*.apk
+*.aab
+
