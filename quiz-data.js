@@ -147,7 +147,50 @@
             { id:'EXAM_HAN_22', subject:'한문', unit:'23과 맹자의 인의(仁義)', category:'한자 뜻', question:'舍其路而不由에서 한자 舍와 由의 뜻이 바르게 연결된 것은?', options:['舍: 구하다 · 由: 슬퍼하다','舍: 따르다 · 由: 버리다','舍: 버리다 · 由: 따르다','舍: 알다 · 由: 놓아주다'], answer:2, explanation:'舍(사)는 버리다, 由(유)는 따르다, 求(구)는 구하다·찾다는 뜻입니다.' },
             { id:'EXAM_HAN_23', subject:'한문', unit:'23과 맹자의 인의(仁義)', category:'구절 풀이', question:'구절 舍其路而不由가 뜻하는 바로 가장 알맞은 것은?', options:['자신이 가야 할 올바른 길을 버리고 따르지 않는다','새로운 길을 스스로 만들어 나간다','올바른 길을 끝까지 찾아 나선다','남의 마음을 잘 헤아려 따른다'], answer:0, explanation:'舍其路而不由는 그 길(의로운 길)을 버리고 따르지 않는다는 뜻입니다.' },
             { id:'EXAM_HAN_24', subject:'한문', unit:'23과 맹자의 인의(仁義)', category:'글쓴이의 생각', question:'구절 放其心而不知求, 哀哉!에서 맹자가 안타까워한(哀哉) 까닭은?', options:['사람들이 이름과 호를 잘 짓지 못해서','사람들이 먼 길을 여행하지 못해서','사람들이 소문을 막지 못해서','사람들이 인의의 마음과 올바른 길을 잃고도 찾을 줄 모르기 때문이다'], answer:3, explanation:'맹자는 사람들이 본래의 마음(仁)을 잃고 올바른 길(義)을 버리고도 찾을 줄 모르는 현실을 슬퍼하며 哀哉(슬프구나)라고 했습니다.' },
-            { id:'EXAM_HAN_25', subject:'한문', unit:'15~18·23과 종합', category:'성어 종합', question:'다음 성어와 뜻의 연결이 바르지 않은 것은?', options:['名不虛傳 - 명성이 헛되이 전해지지 않음','淸廉潔白 - 마음이 맑고 깨끗함','流言蜚語 - 여러 사람이 조금씩 힘을 보탬','十匙一飯 - 여러 사람이 조금씩 힘을 보태 큰 도움을 줌'], answer:2, explanation:'流言蜚語(유언비어)는 근거 없이 떠도는 소문이라는 뜻이며, 여러 사람이 조금씩 힘을 보태는 것은 十匙一飯(십시일반)입니다.' }
+            { id:'EXAM_HAN_25', subject:'한문', unit:'15~18·23과 종합', category:'성어 종합', question:'다음 성어와 뜻의 연결이 바르지 않은 것은?', options:['名不虛傳 - 명성이 헛되이 전해지지 않음','淸廉潔白 - 마음이 맑고 깨끗함','流言蜚語 - 여러 사람이 조금씩 힘을 보탬','十匙一飯 - 여러 사람이 조금씩 힘을 보태 큰 도움을 줌'], answer:2, explanation:'流言蜚語(유언비어)는 근거 없이 떠도는 소문이라는 뜻이며, 여러 사람이 조금씩 힘을 보태는 것은 十匙一飯(십시일반)입니다.' },
+
+            // ===============================================
+            // 📐 수학 (교과서 225~271쪽: 도형의 넓이·무게중심·닮음·피타고라스)
+            // ===============================================
+            // 1~2단계: 삼각형의 넓이와 넓이의 비
+            { id:'EXAM_MATH_01', subject:'수학', unit:'삼각형과 넓이의 비', category:'삼각형의 넓이', question:'밑변의 길이가 6 cm이고 높이가 4 cm인 삼각형의 넓이는?', options:['10 cm²','12 cm²','20 cm²','24 cm²'], answer:1, explanation:'삼각형의 넓이 = 밑변 × 높이 ÷ 2이므로 6 × 4 ÷ 2 = 12 cm²입니다.' },
+            { id:'EXAM_MATH_02', subject:'수학', unit:'삼각형과 넓이의 비', category:'삼각형의 넓이', question:'밑변의 길이가 10 cm이고 높이가 3 cm인 삼각형의 넓이는?', options:['13 cm²','15 cm²','26 cm²','30 cm²'], answer:1, explanation:'삼각형의 넓이 = 10 × 3 ÷ 2 = 15 cm²입니다.' },
+            { id:'EXAM_MATH_03', subject:'수학', unit:'삼각형과 넓이의 비', category:'높이 역산', question:'넓이가 24 cm²이고 밑변의 길이가 8 cm인 삼각형의 높이는?', options:['3 cm','4 cm','6 cm','8 cm'], answer:2, explanation:'밑변 × 높이 ÷ 2 = 24이므로 높이는 24 × 2 ÷ 8 = 6 cm입니다.' },
+            { id:'EXAM_MATH_04', subject:'수학', unit:'삼각형과 넓이의 비', category:'넓이의 비', question:'높이가 같은 두 삼각형의 밑변의 길이가 각각 3 cm와 6 cm일 때 두 삼각형의 넓이의 비는?', options:['1 : 2','1 : 3','1 : 4','2 : 3'], answer:0, explanation:'높이가 같으면 넓이의 비는 밑변의 길이의 비와 같으므로 3 : 6 = 1 : 2입니다.' },
+            { id:'EXAM_MATH_05', subject:'수학', unit:'삼각형과 넓이의 비', category:'넓이의 비', question:'높이가 같은 두 삼각형의 밑변의 길이가 각각 5 cm와 15 cm일 때 두 삼각형의 넓이의 비는?', options:['1 : 2','1 : 3','1 : 5','1 : 9'], answer:1, explanation:'높이가 같으므로 넓이의 비는 밑변의 비와 같아 5 : 15 = 1 : 3입니다.' },
+            { id:'EXAM_MATH_06', subject:'수학', unit:'삼각형과 넓이의 비', category:'넓이의 비', question:'밑변의 길이가 같은 두 삼각형의 높이가 각각 6 cm와 9 cm일 때 두 삼각형의 넓이의 비는?', options:['1 : 2','2 : 3','3 : 4','4 : 9'], answer:1, explanation:'밑변이 같으면 넓이의 비는 높이의 비와 같으므로 6 : 9 = 2 : 3입니다.' },
+            { id:'EXAM_MATH_07', subject:'수학', unit:'삼각형과 넓이의 비', category:'넓이의 비 활용', question:'넓이의 비가 2 : 3인 두 삼각형에서 작은 삼각형의 넓이가 12 cm²일 때 큰 삼각형의 넓이는?', options:['15 cm²','16 cm²','18 cm²','24 cm²'], answer:2, explanation:'2 : 3 = 12 : (큰 넓이)이므로 큰 넓이는 12 × 3 ÷ 2 = 18 cm²입니다.' },
+
+            // 4단계: 평행사변형과 넓이
+            { id:'EXAM_MATH_08', subject:'수학', unit:'평행사변형과 넓이', category:'평행사변형의 넓이', question:'밑변의 길이가 9 cm이고 높이가 4 cm인 평행사변형의 넓이는?', options:['18 cm²','26 cm²','32 cm²','36 cm²'], answer:3, explanation:'평행사변형의 넓이 = 밑변 × 높이이므로 9 × 4 = 36 cm²입니다.' },
+            { id:'EXAM_MATH_09', subject:'수학', unit:'평행사변형과 넓이', category:'평행사변형의 높이', question:'넓이가 56 cm²이고 밑변의 길이가 8 cm인 평행사변형의 높이는?', options:['6 cm','7 cm','8 cm','14 cm'], answer:1, explanation:'평행사변형의 넓이 = 밑변 × 높이이므로 높이는 56 ÷ 8 = 7 cm입니다.' },
+            { id:'EXAM_MATH_10', subject:'수학', unit:'평행사변형과 넓이', category:'대각선과 넓이', question:'넓이가 64 cm²인 평행사변형에서 두 대각선을 그어 나뉜 네 개의 삼각형 중 한 삼각형의 넓이는?', options:['8 cm²','16 cm²','24 cm²','32 cm²'], answer:1, explanation:'평행사변형의 두 대각선은 전체 넓이를 넓이가 같은 4개의 삼각형으로 나누므로 64 ÷ 4 = 16 cm²입니다.' },
+            { id:'EXAM_MATH_11', subject:'수학', unit:'평행사변형과 넓이', category:'대각선과 넓이', question:'넓이가 40 cm²인 평행사변형을 한 대각선으로 나누었을 때 생기는 한 삼각형의 넓이는?', options:['10 cm²','15 cm²','20 cm²','25 cm²'], answer:2, explanation:'평행사변형의 한 대각선은 넓이를 정확히 반(2등분)으로 나누므로 40 ÷ 2 = 20 cm²입니다.' },
+
+            // 3단계: 삼각형의 무게중심
+            { id:'EXAM_MATH_12', subject:'수학', unit:'삼각형의 무게중심', category:'무게중심의 성질', question:'삼각형의 무게중심 G는 각 중선을 꼭짓점으로부터 몇 대 몇으로 나누는가?', options:['1 : 1','2 : 1','3 : 1','3 : 2'], answer:1, explanation:'무게중심 G는 중선 전체를 3등분하여 꼭짓점 쪽 2칸 · 변의 중점 쪽 1칸(2 : 1)으로 나눕니다.' },
+            { id:'EXAM_MATH_13', subject:'수학', unit:'삼각형의 무게중심', category:'중선 길이 나누기', question:'삼각형의 한 중선의 길이가 15 cm일 때 꼭짓점에서 무게중심 G까지의 길이는?', options:['5 cm','7.5 cm','10 cm','12 cm'], answer:2, explanation:'꼭짓점에서 무게중심 G까지는 중선 전체의 2/3이므로 15 × 2 ÷ 3 = 10 cm입니다.' },
+            { id:'EXAM_MATH_14', subject:'수학', unit:'삼각형의 무게중심', category:'중선 길이 나누기', question:'삼각형의 한 중선의 길이가 21 cm일 때 무게중심 G에서 변의 중점까지의 길이는?', options:['7 cm','10.5 cm','14 cm','18 cm'], answer:0, explanation:'무게중심 G에서 변의 중점까지는 중선 전체의 1/3이므로 21 ÷ 3 = 7 cm입니다.' },
+            { id:'EXAM_MATH_15', subject:'수학', unit:'삼각형의 무게중심', category:'무게중심 2 : 1 비', question:'삼각형의 꼭짓점에서 무게중심 G까지의 길이가 10 cm일 때 G에서 마주 보는 변의 중점까지의 길이는?', options:['3 cm','5 cm','10 cm','20 cm'], answer:1, explanation:'꼭짓점 쪽 : 중점 쪽 = 2 : 1이므로 G에서 중점까지의 길이는 10 ÷ 2 = 5 cm입니다.' },
+            { id:'EXAM_MATH_16', subject:'수학', unit:'삼각형의 무게중심', category:'중선 전체 길이', question:'무게중심 G에서 변의 중점까지의 길이가 7 cm일 때 이 중선의 전체 길이는?', options:['14 cm','18 cm','21 cm','28 cm'], answer:2, explanation:'G에서 변의 중점까지 7 cm가 중선 전체의 1/3이므로 중선 전체 길이는 7 × 3 = 21 cm입니다.' },
+            { id:'EXAM_MATH_17', subject:'수학', unit:'삼각형의 무게중심', category:'무게중심과 넓이', question:'넓이가 48 cm²인 삼각형에서 세 중선을 그어 무게중심 G로 나뉜 6개의 작은 삼각형 중 한 개의 넓이는?', options:['6 cm²','8 cm²','12 cm²','16 cm²'], answer:1, explanation:'세 중선은 큰 삼각형의 넓이를 똑같이 6등분하므로 작은 삼각형 하나의 넓이는 48 ÷ 6 = 8 cm²입니다.' },
+
+            // 5단계: 닮음과 닮음비
+            { id:'EXAM_MATH_18', subject:'수학', unit:'닮음과 닮음비', category:'닮음비 구하기', question:'닮은 두 도형에서 대응하는 변의 길이가 각각 4 cm와 12 cm일 때 두 도형의 닮음비는?', options:['1 : 2','1 : 3','1 : 4','1 : 9'], answer:1, explanation:'대응변의 길이의 비가 닮음비이므로 4 : 12를 가장 간단한 자연수의 비로 나타내면 1 : 3입니다.' },
+            { id:'EXAM_MATH_19', subject:'수학', unit:'닮음과 닮음비', category:'넓이의 비', question:'닮음비가 3 : 5인 두 평면도형의 넓이의 비는?', options:['3 : 5','6 : 10','9 : 25','27 : 125'], answer:2, explanation:'닮은 도형의 넓이의 비는 닮음비의 제곱(2제곱)이므로 3² : 5² = 9 : 25입니다.' },
+            { id:'EXAM_MATH_20', subject:'수학', unit:'닮음과 닮음비', category:'부피의 비', question:'닮음비가 2 : 3인 두 입체도형의 부피의 비는?', options:['2 : 3','4 : 9','6 : 9','8 : 27'], answer:3, explanation:'닮은 입체도형의 부피의 비는 닮음비의 세제곱(3제곱)이므로 2³ : 3³ = 8 : 27입니다.' },
+            { id:'EXAM_MATH_21', subject:'수학', unit:'닮음과 닮음비', category:'넓이비 활용', question:'닮음비가 1 : 4인 두 도형에서 작은 도형의 넓이가 7 cm²일 때 큰 도형의 넓이는?', options:['28 cm²','56 cm²','112 cm²','128 cm²'], answer:2, explanation:'넓이비는 1² : 4² = 1 : 16이므로 큰 도형의 넓이는 7 × 16 = 112 cm²입니다.' },
+            { id:'EXAM_MATH_22', subject:'수학', unit:'닮음과 닮음비', category:'부피비 활용', question:'닮음비가 2 : 5인 두 입체도형에서 작은 도형의 부피가 16 cm³일 때 큰 도형의 부피는?', options:['40 cm³','100 cm³','200 cm³','250 cm³'], answer:3, explanation:'부피비는 2³ : 5³ = 8 : 125입니다. 8 : 125 = 16 : (큰 부피)이므로 16 × 125 ÷ 8 = 250 cm³입니다.' },
+            { id:'EXAM_MATH_23', subject:'수학', unit:'닮음과 닮음비', category:'닮음비 핵심 정리', question:'닮음비가 a : b일 때 길이비 · 넓이비 · 부피비를 바르게 연결한 것은?', options:['길이비 a : b · 넓이비 a² : b² · 부피비 a³ : b³','길이비 a : b · 넓이비 2a : 2b · 부피비 3a : 3b','길이비 a² : b² · 넓이비 a : b · 부피비 a³ : b³','길이비 a : b · 넓이비 a³ : b³ · 부피비 a² : b²'], answer:0, explanation:'닮음비가 a : b이면 길이는 1제곱(a : b), 넓이는 2제곱(a² : b²), 부피는 3제곱(a³ : b³)의 비가 됩니다.' },
+
+            // 6~7단계: 피타고라스 정리와 활용
+            { id:'EXAM_MATH_24', subject:'수학', unit:'피타고라스 정리', category:'핵심 공식', question:'직각삼각형에서 직각을 낀 두 변의 길이가 a와 b이고 가장 긴 빗변의 길이가 c일 때 항상 성립하는 식은?', options:['a + b = c','a² + b² = c²','a² - b² = c²','a × b = c²'], answer:1, explanation:'피타고라스 정리: 직각의 맞은편에 있는 가장 긴 변(빗변 c)의 제곱은 나머지 두 변의 제곱의 합과 같습니다(a² + b² = c²).' },
+            { id:'EXAM_MATH_25', subject:'수학', unit:'피타고라스 정리', category:'빗변 구하기', question:'직각을 낀 두 변의 길이가 각각 5 cm와 12 cm인 직각삼각형의 빗변의 길이는?', options:['13 cm','14 cm','15 cm','17 cm'], answer:0, explanation:'c² = 5² + 12² = 25 + 144 = 169 = 13²이므로 빗변의 길이는 13 cm입니다.' },
+            { id:'EXAM_MATH_26', subject:'수학', unit:'피타고라스 정리', category:'직각변 구하기', question:'빗변의 길이가 13 cm이고 직각을 낀 한 변의 길이가 5 cm인 직각삼각형에서 나머지 한 직각변의 길이는?', options:['8 cm','10 cm','12 cm','14 cm'], answer:2, explanation:'x² + 5² = 13²이므로 x² = 169 - 25 = 144 = 12², 따라서 x = 12 cm입니다.' },
+            { id:'EXAM_MATH_27', subject:'수학', unit:'피타고라스 정리', category:'빗변 구하기', question:'직각을 낀 두 변의 길이가 각각 8 cm와 15 cm인 직각삼각형의 빗변의 길이는?', options:['16 cm','17 cm','19 cm','23 cm'], answer:1, explanation:'c² = 8² + 15² = 64 + 225 = 289 = 17²이므로 빗변의 길이는 17 cm입니다.' },
+            { id:'EXAM_MATH_28', subject:'수학', unit:'피타고라스 정리', category:'피타고라스 활용', question:'빗변의 길이가 10 cm이고 직각을 낀 한 변의 길이가 6 cm인 직각삼각형에서 나머지 한 직각변의 길이는?', options:['4 cm','7 cm','8 cm','9 cm'], answer:2, explanation:'x² + 6² = 10²이므로 x² = 100 - 36 = 64 = 8², 따라서 x = 8 cm입니다.' },
+            { id:'EXAM_MATH_29', subject:'수학', unit:'피타고라스 정리', category:'피타고라스 활용', question:'직각을 낀 두 변의 길이가 각각 9 cm와 12 cm인 직각삼각형의 빗변의 길이는?', options:['13 cm','14 cm','15 cm','21 cm'], answer:2, explanation:'c² = 9² + 12² = 81 + 144 = 225 = 15²이므로 빗변의 길이는 15 cm입니다.' },
+            { id:'EXAM_MATH_30', subject:'수학', unit:'피타고라스 정리', category:'직각삼각형 넓이', question:'빗변의 길이가 13 cm이고 직각을 낀 한 변의 길이가 5 cm인 직각삼각형의 넓이는?', options:['25 cm²','30 cm²','32.5 cm²','60 cm²'], answer:1, explanation:'피타고라스 정리로 나머지 직각변을 구하면 12 cm이고, 직각삼각형의 넓이는 12 × 5 ÷ 2 = 30 cm²입니다.' }
         ];
 
 
