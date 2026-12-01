@@ -293,11 +293,12 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 comboCount = savedData.combo || 0;
             }
 
-            // 상식 퀴즈 저금통 데이터 로드
+            // 상식·기말 퀴즈 저금통 데이터 로드
             const savedQuizState = JSON.parse(localStorage.getItem('studyQuizState_' + userNickname)) || {};
             const todayStr = getLocalDateStr(new Date());
             quizBankState.totalAnswered = savedQuizState.totalAnswered || 0;
             quizBankState.currentPoints = savedQuizState.currentPoints || 0;
+            quizBankState.rewardedExamIds = Array.isArray(savedQuizState.rewardedExamIds) ? savedQuizState.rewardedExamIds : [];
             if (savedQuizState.todayDate === todayStr) {
                 quizBankState.todayAnswered = savedQuizState.todayAnswered || 0;
             } else {
@@ -1422,6 +1423,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             examNextUnlockAt = 0;
             examLastElapsedSec = 0;
             examLastSuspectGuess = false;
+            examLastRewardStatus = 'none';
+            examLastRewardWon = 0;
             renderCard();
         }
 
@@ -1444,6 +1447,24 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                         <button type="button" class="exam-sched-toggle" onclick="toggleExamSchedule()">${isExamScheduleOpen ? '시간표 접기 ▲' : '시간표·범위 보기 ▼'}</button>
                     </div>
                     ${scheduleDetailHtml}
+                </div>
+            `;
+        }
+
+        function buildExamPiggyBankStripHtml() {
+            const currentWon = (quizBankState && quizBankState.currentPoints) ? quizBankState.currentPoints : 0;
+            const percent = Math.min(100, Math.round((currentWon / 2000) * 100));
+            const rewardedCount = (quizBankState && Array.isArray(quizBankState.rewardedExamIds))
+                ? quizBankState.rewardedExamIds.length : 0;
+            return `
+                <div class="exam-piggy-strip">
+                    <div class="exam-piggy-top">
+                        <span>🪙 저금통 ${currentWon.toLocaleString()}원 / 2,000원</span>
+                        <span class="exam-piggy-pill">기말 정답 +50원 · 한도 없음! (${rewardedCount}문제 적립)</span>
+                    </div>
+                    <div class="exam-piggy-bar">
+                        <div class="exam-piggy-fill" style="width:${percent}%;"></div>
+                    </div>
                 </div>
             `;
         }
@@ -1526,6 +1547,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 <section class="exam-quiz-card">
                     <div class="exam-heading">📚 기말고사 대비</div>
                     <p class="exam-subtitle">취약 과목·단원 분석 & 틀린 문제 집중 복습</p>
+                    ${buildExamPiggyBankStripHtml()}
                     ${scheduleBannerHtml}
                     ${submodeTabsHtml}
 
@@ -1671,6 +1693,19 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 const retryNotice = !isCorrect
                     ? `<p style="font-size:12px; color:#c2410c; font-weight:bold;">🔁 이 문제는 잠시 뒤 보기 순서를 바꿔 한 번 더 출제돼요!</p>`
                     : '';
+                let rewardNotice = '';
+                if (isCorrect) {
+                    if (examLastRewardStatus === 'coupon') {
+                        rewardNotice = `<div class="exam-reward-line">🎉 +50원 적립! 저금통 2,000원 달성으로 쿠폰이 자동 발급됐어요! 🏪</div>`;
+                    } else if (examLastRewardStatus === 'earned') {
+                        const nowWon = (quizBankState && quizBankState.currentPoints) ? quizBankState.currentPoints : 0;
+                        rewardNotice = `<div class="exam-reward-line">🪙 +50원 적립됐어요! (현재 저금통 ${nowWon.toLocaleString()}원 / 2,000원)</div>`;
+                    } else if (examLastRewardStatus === 'already_rewarded') {
+                        rewardNotice = `<p style="font-size:12px; color:#059669; font-weight:bold;">✅ 이미 +50원을 적립받은 문제예요 (복습 완료!)</p>`;
+                    } else if (examLastRewardStatus === 'guess_blocked') {
+                        rewardNotice = `<p style="font-size:12px; color:#b91c1c; font-weight:bold;">⚠️ 너무 빨리 찍어서 이번엔 50원 적립 제외 (다음에 천천히 맞히면 지급!)</p>`;
+                    }
+                }
                 const speedBadge = examLastSuspectGuess
                     ? `<p style="font-size:12px; color:#b91c1c; font-weight:bold;">⚠️ 풀이 시간 ${examLastElapsedSec}초 (너무 빨리 찍은 기록으로 표시됐어요)</p>`
                     : `<p style="font-size:12px; color:#475569;">⏱️ 풀이 시간: ${examLastElapsedSec}초</p>`;
@@ -1683,6 +1718,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                         <strong>${isCorrect ? '정답이에요! 🎉' : '아쉬워요. 해설을 꼭 읽어봐요!'}</strong>
                         <p>정답: ${escapeHtml(display.options[display.answer])}</p>
                         <p>${escapeHtml(quiz.explanation)}</p>
+                        ${rewardNotice}
                         ${retryNotice}
                         ${speedBadge}
                         ${cooldownHtml}
@@ -1718,6 +1754,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 <section class="exam-quiz-card">
                     <div class="exam-heading">📚 기말고사 대비</div>
                     <p class="exam-subtitle">중2 2학기 선택형 대비 · 과목 골고루 출제</p>
+                    ${buildExamPiggyBankStripHtml()}
                     ${scheduleBannerHtml}
                     ${submodeTabsHtml}
                     ${topControlsHtml}
@@ -1734,7 +1771,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     <div class="exam-question">${escapeHtml(quiz.question)}</div>
                     <div class="exam-options">${optionsHtml}</div>
                     ${actionHtml}
-                    <p class="exam-note">※ 기말고사 퀴즈는 일반상식 퀴즈의 50원 적립과 별도로 기록됩니다.</p>
+                    <p class="exam-note">※ 기말고사 문제는 처음 맞힐 때마다 하루 한도 없이 +50원씩 저금통에 합산 적립됩니다! (찍기 의심 풀이는 제외)</p>
                 </section>
             `;
 
@@ -1752,6 +1789,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             selectedExamOption = null;
             isExamAnswerSubmitted = false;
             examNextUnlockAt = 0;
+            examLastRewardStatus = 'none';
+            examLastRewardWon = 0;
             renderCard();
         }
 
@@ -1776,6 +1815,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             const isCorrect = selectedExamOption === display.answer;
             const elapsedSec = Math.max(1, Math.round((now - examQuestionShownAt) / 1000));
             examLastElapsedSec = elapsedSec;
+            examLastRewardStatus = 'none';
+            examLastRewardWon = 0;
 
             // 고속 찍기 및 연속 오답 감지
             const isFast = elapsedSec <= EXAM_FAST_THRESHOLD_SEC;
@@ -1800,6 +1841,40 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 }
             } else {
                 examNextUnlockAt = 0;
+
+                // 🪙 기말고사 정답 시 기존 저금통에 +50원 적립 (하루 금액 제한 없음 · 문제당 최초 정답 1회 · 찍기 의심 제외)
+                if (!Array.isArray(quizBankState.rewardedExamIds)) {
+                    quizBankState.rewardedExamIds = [];
+                }
+                if (suspectGuess) {
+                    examLastRewardStatus = 'guess_blocked';
+                } else if (quizBankState.rewardedExamIds.includes(quiz.id)) {
+                    examLastRewardStatus = 'already_rewarded';
+                } else {
+                    quizBankState.currentPoints = (quizBankState.currentPoints || 0) + 50;
+                    quizBankState.totalAnswered = (quizBankState.totalAnswered || 0) + 1;
+                    quizBankState.rewardedExamIds.push(quiz.id);
+                    dailyProgress++;
+                    examLastRewardWon = 50;
+
+                    if (quizBankState.currentPoints >= 2000) {
+                        await grantQuizRewardCoupon();
+                        quizBankState.currentPoints = Math.max(0, quizBankState.currentPoints - 2000);
+                        examLastRewardStatus = 'coupon';
+                    } else {
+                        examLastRewardStatus = 'earned';
+                    }
+                    saveStats();
+
+                    if (typeof confetti === 'function') {
+                        confetti({
+                            particleCount: 85,
+                            spread: 65,
+                            origin: { y: 0.65 },
+                            colors: ['#fbbf24', '#8b5cf6', '#10b981', '#60a5fa']
+                        });
+                    }
+                }
             }
 
             // ③ 연속 3회 고속 찍기 또는 연속 3오답 시 10초 쿨다운 경고
@@ -1842,6 +1917,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     isCorrect,
                     elapsedSec,
                     suspectGuess,
+                    rewardedWon: examLastRewardWon,
                     isRetry: !!display.isRetry,
                     isExamWrongDrill: isWrongDrill,
                     explanation: quiz.explanation,
@@ -1913,6 +1989,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             examNextUnlockAt = 0;
             examLastElapsedSec = 0;
             examLastSuspectGuess = false;
+            examLastRewardStatus = 'none';
+            examLastRewardWon = 0;
             renderCard();
         }
 
@@ -2595,15 +2673,18 @@ async function insertStudyLog(subject, content, detail) {
         let examWrongDrillIndex = 0;
         let examWrongDrillLabel = '';
         let examWrongDrillDone = false;
+        let examLastRewardStatus = 'none';
+        let examLastRewardWon = 0;
 
         // ===================================================
         // 상식 퀴즈 100원 저금통 시스템 State
         // ===================================================
         let quizBankState = {
             totalAnswered: 0,
-            currentPoints: 0, // 0 ~ 2000원 (20개 달성 시 리셋 및 쿠폰 발급)
-            todayAnswered: 0, // 오늘 푼 개수 (최대 5개 = 500원)
-            todayDate: ''
+            currentPoints: 0, // 0 ~ 2000원 (40개 달성 시 리셋 및 쿠폰 발급)
+            todayAnswered: 0, // 오늘 푼 개수 (상식 퀴즈 하루 최대 10개 = 500원, 기말고사는 한도 없음)
+            todayDate: '',
+            rewardedExamIds: [] // 기말고사 최초 정답 +50원 지급 완료된 문제 ID 목록
         };
         let currentQuizIndex = 0;
         let selectedQuizOption = null;
@@ -3874,7 +3955,7 @@ async function insertStudyLog(subject, content, detail) {
                     const dateObj = new Date(item.created_at);
                     const timeStr = `${dateObj.getMonth() + 1}월 ${dateObj.getDate()}일 ${dateObj.getHours().toString().padStart(2, '0')}:${dateObj.getMinutes().toString().padStart(2, '0')}`;
                     const mainTag = isExam
-                        ? (isCor ? `📚 기말[${escapeHtml(p.subject || '')}] ⭕ 정답` : `📚 기말[${escapeHtml(p.subject || '')}] ❌ 오답`)
+                        ? (isCor ? `📚 기말[${escapeHtml(p.subject || '')}] ⭕ 정답${p.rewardedWon ? ' (+50원)' : ''}` : `📚 기말[${escapeHtml(p.subject || '')}] ❌ 오답`)
                         : (isCor ? '⭕ 정답 (+50원)' : '❌ 오답');
                     const elapsedBadge = (typeof p.elapsedSec === 'number')
                         ? `<span class="quiz-time-badge">⏱️ ${p.elapsedSec}초</span>`
