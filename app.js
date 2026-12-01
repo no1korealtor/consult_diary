@@ -386,6 +386,10 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 tab = 'study';
             }
 
+            if (tab !== 'exam' && typeof stopExamTimer === 'function') {
+                stopExamTimer();
+            }
+
             currentMainTab = tab;
             const btnStudy = document.getElementById('nav-btn-study');
             const btnLife = document.getElementById('nav-btn-life');
@@ -630,21 +634,95 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         let isReviewSyncing = false;
         let hasReviewSynced = false;
 
+        function getStableQuestionKey(questionText) {
+            const norm = (questionText || '').trim().replace(/\s+/g, ' ');
+            let hash = 0;
+            for (let i = 0; i < norm.length; i++) {
+                hash = ((hash << 5) - hash) + norm.charCodeAt(i);
+                hash |= 0;
+            }
+            return `Q_${Math.abs(hash)}`;
+        }
+
+        function pruneObsoleteExamReviewRecords(user) {
+            if (typeof UniversalReviewManager === 'undefined' || typeof EXAM_QUIZ_POOL === 'undefined') return false;
+            const validIds = new Set(EXAM_QUIZ_POOL.map(q => q.id));
+            const validQuestions = new Set(EXAM_QUIZ_POOL.map(q => q.question));
+            const records = UniversalReviewManager.loadRecords(user);
+            let changed = false;
+
+            // 1) 시험 범위 밖 구(舊) 기말고사 기록 제거 + 과거 버그(정답 후에도 nextReviewAt이 과거에 고정된 상태) 자동 복구
+            Object.keys(records).forEach(key => {
+                const rec = records[key];
+                if (!rec) return;
+                if (rec.quizType === 'EXAM') {
+                    const isValid = validIds.has(rec.id) || validQuestions.has(rec.question);
+                    if (!isValid) {
+                        delete records[key];
+                        changed = true;
+                        return;
+                    }
+                }
+                // 과거 ...quiz 스프레드 버그로 인해 정답을 맞혔는데도 nextReviewAt이 lastAttemptAt 이전으로 남아있던 항목 복구
+                if (rec.isCorrect && rec.streak > 0 && rec.lastAttemptAt && rec.nextReviewAt) {
+                    const lastMs = new Date(rec.lastAttemptAt).getTime();
+                    const nextMs = new Date(rec.nextReviewAt).getTime();
+                    if (!isNaN(lastMs) && !isNaN(nextMs) && nextMs <= lastMs) {
+                        const days = UniversalReviewManager.calculateNextInterval(rec.streak, true);
+                        rec.nextReviewAt = new Date(lastMs + days * 24 * 60 * 60 * 1000).toISOString();
+                        changed = true;
+                    }
+                }
+            });
+
+            // 2) 동일 질문의 중복 키(SYNC_123 등) 정리: 정규 ID 우선, 최신 기록 유지
+            const seenByQ = {};
+            Object.keys(records).forEach(key => {
+                const rec = records[key];
+                if (!rec || !rec.question) return;
+                const qKey = rec.question.trim();
+                const isLegacySync = key.startsWith('SYNC_');
+                if (!seenByQ[qKey]) {
+                    seenByQ[qKey] = { key, isLegacySync, lastMs: new Date(rec.lastAttemptAt || 0).getTime() };
+                } else {
+                    const prev = seenByQ[qKey];
+                    const curMs = new Date(rec.lastAttemptAt || 0).getTime();
+                    const keepCurrent = (prev.isLegacySync && !isLegacySync) || (prev.isLegacySync === isLegacySync && curMs > prev.lastMs);
+                    if (keepCurrent) {
+                        delete records[prev.key];
+                        seenByQ[qKey] = { key, isLegacySync, lastMs: curMs };
+                    } else {
+                        delete records[key];
+                    }
+                    changed = true;
+                }
+            });
+
+            if (changed) {
+                UniversalReviewManager.saveRecords(records, user);
+            }
+            return changed;
+        }
+
         async function syncReviewHistoryFromSupabase() {
             if (isReviewSyncing || hasReviewSynced || !userNickname || typeof UniversalReviewManager === 'undefined') return;
             isReviewSyncing = true;
             try {
-                // Supabase study_logs에서 해당 사용자의 과거 퀴즈 기록 로드
+                // 시험 범위 밖 구(舊) 기말고사 오답 기록 및 중복/오류 데이터 정리
+                pruneObsoleteExamReviewRecords(userNickname);
+
+                // Supabase study_logs에서 해당 사용자의 과거 퀴즈 기록 로드 (시간 오름차순)
                 const { data, error } = await supabaseClient
                     .from('study_logs')
                     .select('*')
                     .eq('creator', userNickname)
                     .in('subject', ['COMMON_QUIZ', 'EXAM_QUIZ', 'REVIEW_QUIZ'])
                     .order('created_at', { ascending: true })
-                    .limit(300);
+                    .limit(400);
 
                 if (!error && Array.isArray(data) && data.length > 0) {
                     const localRecords = UniversalReviewManager.loadRecords(userNickname);
+                    const aggregated = {};
                     let changed = false;
 
                     data.forEach(row => {
@@ -656,52 +734,124 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                         }
                         if (!detailObj) return;
 
-                        // 질문 및 오답 여부 확인
-                        const question = detailObj.question || '';
+                        const question = (detailObj.question || '').trim();
                         if (!question) return;
 
                         // 기존 풀(COMMON_QUIZ_POOL, EXAM_QUIZ_POOL)에서 일치하는 원본 퀴즈 찾기
                         let matched = null;
-                        if (typeof COMMON_QUIZ_POOL !== 'undefined') {
-                            matched = COMMON_QUIZ_POOL.find(q => q.question === question || question.includes(q.question.substring(0, 30)));
+                        let matchedType = null;
+                        if (typeof EXAM_QUIZ_POOL !== 'undefined') {
+                            matched = EXAM_QUIZ_POOL.find(q => (detailObj.questionId && q.id === detailObj.questionId) || q.question === question || question.includes(q.question.substring(0, 30)));
+                            if (matched) matchedType = 'EXAM';
                         }
-                        if (!matched && typeof EXAM_QUIZ_POOL !== 'undefined') {
-                            matched = EXAM_QUIZ_POOL.find(q => q.question === question || question.includes(q.question.substring(0, 30)));
+                        if (!matched && typeof COMMON_QUIZ_POOL !== 'undefined') {
+                            matched = COMMON_QUIZ_POOL.find(q => (detailObj.questionId && q.id === detailObj.questionId) || q.question === question || question.includes(q.question.substring(0, 30)));
+                            if (matched) matchedType = 'COMMON';
                         }
 
-                        const quizId = detailObj.questionId || (matched ? matched.id : `SYNC_${row.id}`);
+                        const inferredType = matchedType || detailObj.quizType || (row.subject === 'EXAM_QUIZ' ? 'EXAM' : 'COMMON');
+                        // 기말고사 퀴즈인데 현재 시험 범위 풀(EXAM_QUIZ_POOL)에 없으면 제외
+                        if (inferredType === 'EXAM' && !matched) return;
+
+                        const quizId = matched ? matched.id : (detailObj.questionId || getStableQuestionKey(question));
                         const options = (matched && matched.options) ? matched.options : (detailObj.options || [detailObj.answer, detailObj.chosen].filter(Boolean));
-                        const answerIdx = (matched && matched.answer !== undefined) 
-                            ? matched.answer 
+                        const answerIdx = (matched && matched.answer !== undefined)
+                            ? matched.answer
                             : (options.indexOf(detailObj.answer) >= 0 ? options.indexOf(detailObj.answer) : 0);
-
-                        // 과거 오답 동기화 시: nextReviewAt을 과거 시점으로 지정하여 '오늘 즉시 복습 대기'에 바로 뜨도록 설정
                         const isCorrect = !!detailObj.isCorrect;
-                        if (!isCorrect) {
-                            // 이미 기록이 있더라도 nextReviewAt이 미래로 밀려있으면 즉시 복습 가능하게 보정
-                            if (!localRecords[quizId] || new Date(localRecords[quizId].nextReviewAt) > new Date()) {
-                                UniversalReviewManager.recordAttempt({
-                                    id: quizId,
-                                    quizType: row.subject === 'EXAM_QUIZ' ? 'EXAM' : 'COMMON',
-                                    subject: (matched && matched.subject) ? matched.subject : (detailObj.subject || (row.subject === 'EXAM_QUIZ' ? '기말' : '상식')),
-                                    unit: (matched && matched.unit) ? matched.unit : (detailObj.unit || ''),
-                                    category: (matched && matched.category) ? matched.category : (detailObj.category || '기출'),
-                                    question: question,
-                                    options: options,
-                                    answer: answerIdx,
-                                    explanation: detailObj.explanation || (matched ? matched.explanation : ''),
-                                    chosen: detailObj.chosen,
-                                    isCorrect: false,
-                                    nextReviewAt: new Date(Date.now() - 60000).toISOString(), // 1분 전(과거)으로 설정하여 즉시 복습 출제
-                                    user: userNickname
-                                });
-                                changed = true;
-                            }
+                        const rowTimeIso = row.created_at || new Date().toISOString();
+
+                        if (!aggregated[quizId]) {
+                            aggregated[quizId] = {
+                                id: quizId,
+                                quizType: inferredType,
+                                subject: (matched && matched.subject) ? matched.subject : (detailObj.subject || (inferredType === 'EXAM' ? '기말' : '상식')),
+                                unit: (matched && matched.unit) ? matched.unit : (detailObj.unit || ''),
+                                category: (matched && matched.category) ? matched.category : (detailObj.category || '기출'),
+                                question: matched ? matched.question : question,
+                                options: options,
+                                answer: answerIdx,
+                                explanation: (matched && matched.explanation) ? matched.explanation : (detailObj.explanation || ''),
+                                lastChosen: detailObj.chosen || '',
+                                wrongCount: 0,
+                                correctCount: 0,
+                                streak: 0,
+                                isCorrect: isCorrect,
+                                lastAttemptAt: rowTimeIso,
+                                suspectGuessCount: 0,
+                                elapsedSum: 0,
+                                elapsedCount: 0
+                            };
+                        }
+
+                        const agg = aggregated[quizId];
+                        if (isCorrect) {
+                            agg.correctCount++;
+                            agg.streak++;
+                        } else {
+                            agg.wrongCount++;
+                            agg.streak = 0;
+                        }
+                        agg.isCorrect = isCorrect;
+                        agg.lastChosen = detailObj.chosen || agg.lastChosen;
+                        agg.lastAttemptAt = rowTimeIso;
+                        if (detailObj.suspectGuess) agg.suspectGuessCount++;
+                        if (typeof detailObj.elapsedSec === 'number') {
+                            agg.elapsedSum += detailObj.elapsedSec;
+                            agg.elapsedCount++;
                         }
                     });
 
+                    // 집계 결과를 로컬 기록과 병합 (이미 로컬에 더 최신 풀이 기록이 있으면 덮어쓰지 않음!)
+                    Object.values(aggregated).forEach(agg => {
+                        const existing = localRecords[agg.id];
+                        const existingMs = existing && existing.lastAttemptAt ? new Date(existing.lastAttemptAt).getTime() : 0;
+                        const aggMs = new Date(agg.lastAttemptAt).getTime();
+
+                        if (existing && existingMs >= aggMs) {
+                            // 기존 로컬 기록이 더 최신이면 건드리지 않음 (이미 맞힌 복습 문제가 다시 살아나는 버그 차단!)
+                            return;
+                        }
+
+                        const isMastered = agg.streak >= 4;
+                        let nextReviewAt;
+                        if (!agg.isCorrect) {
+                            // 마지막 시도가 오답이면 바로 복습 대상
+                            nextReviewAt = new Date(aggMs).toISOString();
+                        } else {
+                            const intervalDays = UniversalReviewManager.calculateNextInterval(agg.streak, true);
+                            nextReviewAt = new Date(aggMs + intervalDays * 24 * 60 * 60 * 1000).toISOString();
+                        }
+
+                        localRecords[agg.id] = {
+                            id: agg.id,
+                            quizType: agg.quizType,
+                            subject: agg.subject,
+                            unit: agg.unit,
+                            category: agg.category,
+                            question: agg.question,
+                            options: agg.options,
+                            answer: agg.answer,
+                            explanation: agg.explanation,
+                            lastChosen: agg.lastChosen,
+                            isCorrect: agg.isCorrect,
+                            wrongCount: agg.wrongCount,
+                            correctCount: agg.correctCount,
+                            streak: agg.streak,
+                            lastAttemptAt: agg.lastAttemptAt,
+                            nextReviewAt: nextReviewAt,
+                            isMastered: isMastered,
+                            history: (existing && existing.history) ? existing.history : []
+                        };
+                        changed = true;
+                    });
+
+                    if (changed) {
+                        UniversalReviewManager.saveRecords(localRecords, userNickname);
+                    }
+
                     hasReviewSynced = true;
-                    if (changed && currentMainTab === 'review') {
+                    if (changed && (currentMainTab === 'review' || currentMainTab === 'exam')) {
                         renderCard();
                     }
                 } else {
@@ -713,6 +863,9 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 isReviewSyncing = false;
             }
         }
+
+        let activeReviewQuiz = null;
+        let reviewSessionSeenIds = new Set();
 
         function renderReviewQuiz(container) {
             // 과거 DB 기록 동기화 1회 자동 실행
@@ -737,46 +890,62 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 return `<button type="button" class="review-filter-btn ${isActive ? 'active' : ''}" onclick="setReviewSubject('${escapeHtml(sub)}')">${escapeHtml(sub)} (${count})</button>`;
             }).join('');
 
-            // 오늘 복습할 문제가 없는 경우
-            if (dueQuestions.length === 0) {
-                container.innerHTML = `
-                    <section class="review-quiz-card">
-                        <div class="review-heading">🔁 오늘의 복습</div>
-                        <p class="review-subtitle">에빙하우스 망각곡선 기반 맞춤 복습</p>
-                        
-                        <div class="review-stat-banner">
-                            <div class="review-stat-item">
-                                <div class="val">${summary.dueCount}개</div>
-                                <div class="lbl">오늘 복습 대기</div>
+            // 방금 제출한 문제는 피드백을 보여주기 위해 유지, 아니면 새 복습 문제 선택
+            let quiz = isReviewAnswerSubmitted ? activeReviewQuiz : null;
+            if (!quiz) {
+                if (dueQuestions.length === 0) {
+                    activeReviewQuiz = null;
+                    container.innerHTML = `
+                        <section class="review-quiz-card">
+                            <div class="review-heading">🔁 오늘의 복습</div>
+                            <p class="review-subtitle">에빙하우스 망각곡선 기반 맞춤 복습</p>
+                            
+                            <div class="review-stat-banner">
+                                <div class="review-stat-item">
+                                    <div class="val">${summary.dueCount}개</div>
+                                    <div class="lbl">오늘 복습 대기</div>
+                                </div>
+                                <div class="review-stat-item">
+                                    <div class="val">${summary.masteredCount}개</div>
+                                    <div class="lbl">완벽 숙달 (졸업) 🎓</div>
+                                </div>
+                                <div class="review-stat-item">
+                                    <div class="val">${summary.totalWrongItems}개</div>
+                                    <div class="lbl">누적 관리 오답</div>
+                                </div>
                             </div>
-                            <div class="review-stat-item">
-                                <div class="val">${summary.masteredCount}개</div>
-                                <div class="lbl">완벽 숙달 (졸업) 🎓</div>
-                            </div>
-                            <div class="review-stat-item">
-                                <div class="val">${summary.totalWrongItems}개</div>
-                                <div class="lbl">누적 관리 오답</div>
-                            </div>
-                        </div>
 
-                        <div class="review-filters">${filterChipsHtml}</div>
+                            <div class="review-filters">${filterChipsHtml}</div>
 
-                        <div class="review-empty-box">
-                            <div class="icon">🎉</div>
-                            <h3>오늘 복습할 문제가 없어요!</h3>
-                            <p style="font-size:13px; line-height:1.6; margin:0;">
-                                ${currentReviewSubject === '전체' 
-                                    ? '틀렸던 모든 문제를 복습했거나 아직 복습 주기가 되지 않았어요.<br>새로운 상식 퀴즈나 기말고사 문제를 풀어보세요! ✨' 
-                                    : `[${currentReviewSubject}] 과목의 오늘 복습 분량을 모두 완료했습니다! 👏`}
-                            </p>
-                        </div>
-                    </section>
-                `;
-                return;
+                            <div class="review-empty-box">
+                                <div class="icon">🎉</div>
+                                <h3>오늘 복습할 문제가 없어요!</h3>
+                                <p style="font-size:13px; line-height:1.6; margin:0;">
+                                    ${currentReviewSubject === '전체' 
+                                        ? '틀렸던 모든 문제를 복습했거나 아직 복습 주기가 되지 않았어요.<br>새로운 상식 퀴즈나 기말고사 문제를 풀어보세요! ✨' 
+                                        : `[${currentReviewSubject}] 과목의 오늘 복습 분량을 모두 완료했습니다! 👏`}
+                                </p>
+                            </div>
+                        </section>
+                    `;
+                    return;
+                }
+                // 이번 세션에서 아직 안 본 문제를 우선 선택해 같은 문제가 반복 출제되지 않도록 처리
+                const unseen = dueQuestions.filter(q => !reviewSessionSeenIds.has(q.id));
+                const pickPool = unseen.length > 0 ? unseen : dueQuestions;
+                if (unseen.length === 0) {
+                    reviewSessionSeenIds.clear();
+                }
+                if (activeReviewQuiz && pickPool.some(q => q.id === activeReviewQuiz.id)) {
+                    quiz = pickPool.find(q => q.id === activeReviewQuiz.id);
+                } else {
+                    quiz = pickPool[0];
+                    activeReviewQuiz = quiz;
+                }
             }
 
-            if (currentReviewIndex >= dueQuestions.length) currentReviewIndex = 0;
-            const quiz = dueQuestions[currentReviewIndex];
+            const displayTotal = Math.max(dueQuestions.length, 1);
+            const displayIdx = Math.max(0, dueQuestions.findIndex(q => q.id === quiz.id));
 
             const optionsHtml = (quiz.options || []).map((opt, idx) => {
                 let cls = 'exam-option-btn';
@@ -826,7 +995,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                             <span class="review-tag-origin">${quiz.quizType === 'COMMON' ? '상식' : '시험'} · ${escapeHtml(quiz.subject)}</span>
                             <span class="review-tag-streak">연속 정답: ${quiz.streak || 0}회 / 오답: ${quiz.wrongCount}회</span>
                         </div>
-                        <span>${currentReviewIndex + 1} / ${dueQuestions.length}</span>
+                        <span>${displayIdx + 1} / ${displayTotal}</span>
                     </div>
 
                     <div class="exam-question">${escapeHtml(quiz.question)}</div>
@@ -840,6 +1009,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         function setReviewSubject(sub) {
             currentReviewSubject = sub;
             currentReviewIndex = 0;
+            activeReviewQuiz = null;
+            reviewSessionSeenIds.clear();
             selectedReviewOption = null;
             isReviewAnswerSubmitted = false;
             renderCard();
@@ -853,19 +1024,25 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
 
         async function submitReviewAnswer() {
             if (selectedReviewOption === null || isReviewAnswerSubmitted) return;
-            const dueQuestions = typeof UniversalReviewManager !== 'undefined'
-                ? UniversalReviewManager.getDueItems({ user: userNickname, subject: currentReviewSubject })
-                : [];
-            const quiz = dueQuestions[currentReviewIndex];
+            const quiz = activeReviewQuiz;
             if (!quiz) return;
 
             isReviewAnswerSubmitted = true;
             const isCorrect = (selectedReviewOption === quiz.answer);
+            reviewSessionSeenIds.add(quiz.id);
 
-            // UniversalReviewManager에 복습 결과 갱신
+            // UniversalReviewManager에 복습 결과 갱신 (중요: 과거 nextReviewAt을 덮어쓰지 않고 새 복습 주기를 계산!)
             if (typeof UniversalReviewManager !== 'undefined') {
                 UniversalReviewManager.recordAttempt({
-                    ...quiz,
+                    id: quiz.id,
+                    quizType: quiz.quizType,
+                    subject: quiz.subject,
+                    unit: quiz.unit,
+                    category: quiz.category,
+                    question: quiz.question,
+                    options: quiz.options,
+                    answer: quiz.answer,
+                    explanation: quiz.explanation,
                     chosen: quiz.options[selectedReviewOption],
                     isCorrect: isCorrect,
                     user: userNickname || '아람'
@@ -878,6 +1055,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     questionId: quiz.id,
                     quizType: quiz.quizType,
                     subject: quiz.subject,
+                    unit: quiz.unit,
                     question: quiz.question,
                     chosen: quiz.options[selectedReviewOption],
                     answer: quiz.options[quiz.answer],
@@ -900,45 +1078,680 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         function nextReviewQuiz() {
-            const dueQuestions = typeof UniversalReviewManager !== 'undefined'
-                ? UniversalReviewManager.getDueItems({ user: userNickname, subject: currentReviewSubject })
-                : [];
-            if (currentReviewIndex >= dueQuestions.length) {
-                currentReviewIndex = 0;
-            }
+            activeReviewQuiz = null;
+            currentReviewIndex = 0;
             selectedReviewOption = null;
             isReviewAnswerSubmitted = false;
             renderCard();
         }
 
+        // ===================================================
+        // 📚 기말고사 대비 퀴즈 (과목 골고루 섞기 + 찍기 방지 4종)
+        // ===================================================
+        const EXAM_MIN_READ_SEC = 5;          // ① 문제 읽기 최소 대기 시간 (초)
+        const EXAM_MIN_WRONG_REVIEW_SEC = 5;  // ② 오답 해설 강제 확인 시간 (초)
+        const EXAM_FAST_THRESHOLD_SEC = 6;    // ③ 고속 찍기 판정 기준 (초)
+        const EXAM_COOLDOWN_SEC = 10;         // ③ 연속 찍기/오답 쿨다운 시간 (초)
+
+        function shuffleArrayCopy(arr) {
+            const copy = [...arr];
+            for (let i = copy.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+        }
+
+        function buildExamQueue(subject) {
+            if (typeof EXAM_QUIZ_POOL === 'undefined' || !Array.isArray(EXAM_QUIZ_POOL)) return [];
+            if (subject && subject !== '전체') {
+                return shuffleArrayCopy(EXAM_QUIZ_POOL.filter(q => q.subject === subject));
+            }
+            // 기본 모드('전체'): 과목별로 골고루 번갈아 나오도록 라운드 로빈 교차 출제
+            const bySubject = {};
+            EXAM_QUIZ_POOL.forEach(q => {
+                if (!bySubject[q.subject]) bySubject[q.subject] = [];
+                bySubject[q.subject].push(q);
+            });
+            const subjectKeys = Object.keys(bySubject);
+            subjectKeys.forEach(k => { bySubject[k] = shuffleArrayCopy(bySubject[k]); });
+
+            const interleaved = [];
+            let hasMore = true;
+            while (hasMore) {
+                hasMore = false;
+                for (let i = 0; i < subjectKeys.length; i++) {
+                    const list = bySubject[subjectKeys[i]];
+                    if (list.length > 0) {
+                        interleaved.push(list.shift());
+                        hasMore = true;
+                    }
+                }
+            }
+            return interleaved;
+        }
+
         function getExamQuestions() {
-            return EXAM_QUIZ_POOL;
+            if (!Array.isArray(examQuizQueue) || examQuizQueue.length === 0 || examQueueSubject !== currentExamSubject) {
+                examQuizQueue = buildExamQueue(currentExamSubject);
+                examQueueSubject = currentExamSubject;
+                currentExamIndex = 0;
+            }
+            return examQuizQueue;
+        }
+
+        function createExamDisplayItem(quiz, isRetry) {
+            if (!quiz) return null;
+            if (!isRetry) {
+                return {
+                    quiz,
+                    options: [...quiz.options],
+                    answer: quiz.answer,
+                    isRetry: false
+                };
+            }
+            // 오답 재출제 시 보기 순서를 섞어 번호 암기 찍기 방지
+            const indexed = quiz.options.map((text, idx) => ({ text, isCorrect: idx === quiz.answer }));
+            const shuffled = shuffleArrayCopy(indexed);
+            const newAnswer = shuffled.findIndex(item => item.isCorrect);
+            return {
+                quiz,
+                options: shuffled.map(item => item.text),
+                answer: newAnswer >= 0 ? newAnswer : 0,
+                isRetry: true
+            };
+        }
+
+        function ensureCurrentExamDisplay() {
+            const questions = getExamQuestions();
+            if (!questions.length) {
+                currentExamDisplay = null;
+                return null;
+            }
+            if (currentExamIndex >= questions.length) {
+                examQuizQueue = buildExamQueue(currentExamSubject);
+                currentExamIndex = 0;
+            }
+            if (!currentExamDisplay) {
+                currentExamDisplay = createExamDisplayItem(examQuizQueue[currentExamIndex], false);
+                examQuestionShownAt = Date.now();
+                examLastElapsedSec = 0;
+                examLastSuspectGuess = false;
+            }
+            return currentExamDisplay;
+        }
+
+        function stopExamTimer() {
+            if (examCountdownTimer) {
+                clearInterval(examCountdownTimer);
+                examCountdownTimer = null;
+            }
+        }
+
+        function startExamTimer() {
+            stopExamTimer();
+            examCountdownTimer = setInterval(updateExamTimerUi, 500);
+        }
+
+        function getExamDdayText() {
+            const startStr = (typeof EXAM_SCHEDULE_INFO !== 'undefined' && EXAM_SCHEDULE_INFO.startDate)
+                ? EXAM_SCHEDULE_INFO.startDate : '2026-12-14';
+            const now = new Date();
+            const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            const parts = startStr.split('-').map(Number);
+            const target = new Date(parts[0], parts[1] - 1, parts[2]);
+            const diffDays = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+            if (diffDays > 0) return `D-${diffDays}`;
+            if (diffDays === 0) return 'D-DAY';
+            return `시험 진행중`;
+        }
+
+        function toggleExamSchedule() {
+            isExamScheduleOpen = !isExamScheduleOpen;
+            renderCard();
+        }
+
+        function updateExamTimerUi() {
+            if (currentMainTab !== 'exam') {
+                stopExamTimer();
+                return;
+            }
+            const now = Date.now();
+            const elapsedSec = isExamAnswerSubmitted
+                ? examLastElapsedSec
+                : Math.max(0, Math.floor((now - examQuestionShownAt) / 1000));
+
+            const timerEl = document.getElementById('exam-live-timer');
+            if (timerEl) {
+                timerEl.textContent = `⏱️ ${String(elapsedSec).padStart(2, '0')}초`;
+            }
+
+            const cooldownRem = Math.max(0, Math.ceil((examCooldownUntil - now) / 1000));
+            const cooldownEl = document.getElementById('exam-cooldown-msg');
+            if (cooldownEl) {
+                if (cooldownRem > 0) {
+                    cooldownEl.textContent = `문제를 끝까지 천천히 읽고 풀어볼까요? (${cooldownRem}초 후 계속할 수 있어요)`;
+                } else {
+                    const box = document.getElementById('exam-cooldown-box');
+                    if (box) box.style.display = 'none';
+                }
+            }
+
+            if (!isExamAnswerSubmitted) {
+                const checkBtn = document.getElementById('exam-check-btn');
+                if (checkBtn) {
+                    const readRem = Math.max(0, Math.ceil((examQuestionShownAt + EXAM_MIN_READ_SEC * 1000 - now) / 1000));
+                    if (cooldownRem > 0) {
+                        checkBtn.disabled = true;
+                        checkBtn.textContent = `👀 잠깐 쉬어가기 (${cooldownRem}초 후 제출 가능)`;
+                    } else if (readRem > 0) {
+                        checkBtn.disabled = true;
+                        checkBtn.textContent = selectedExamOption !== null
+                            ? `⏳ 조금 더 생각해 봐요! (${readRem}초 후 정답 확인)`
+                            : `📖 문제를 꼼꼼히 읽어봐요 (${readRem}초)`;
+                    } else if (selectedExamOption === null) {
+                        checkBtn.disabled = true;
+                        checkBtn.textContent = '보기를 선택한 뒤 정답 확인하기';
+                    } else {
+                        checkBtn.disabled = false;
+                        checkBtn.textContent = '정답 확인하기';
+                    }
+                }
+            } else {
+                const nextBtn = document.getElementById('exam-next-btn');
+                if (nextBtn) {
+                    const reviewRem = Math.max(0, Math.ceil((examNextUnlockAt - now) / 1000));
+                    const waitRem = Math.max(reviewRem, cooldownRem);
+                    if (waitRem > 0) {
+                        nextBtn.disabled = true;
+                        nextBtn.textContent = cooldownRem >= reviewRem && cooldownRem > 0
+                            ? `👀 잠깐 숨 고르기 (${cooldownRem}초 후 다음 문제)`
+                            : `💡 해설을 꼼꼼히 읽어보세요 (${reviewRem}초 후 이동)`;
+                    } else {
+                        nextBtn.disabled = false;
+                        nextBtn.textContent = '다음 문제 ▶';
+                    }
+                }
+            }
+        }
+
+        function getExamAnalysisData() {
+            const pool = (typeof EXAM_QUIZ_POOL !== 'undefined' && Array.isArray(EXAM_QUIZ_POOL)) ? EXAM_QUIZ_POOL : [];
+            const records = (typeof UniversalReviewManager !== 'undefined')
+                ? UniversalReviewManager.loadRecords(userNickname || '아람')
+                : {};
+
+            let attemptedCount = 0;
+            let conqueredCount = 0;
+            const needReviewItems = [];
+            const subjectMap = {};
+            const unitMap = {};
+
+            pool.forEach(quiz => {
+                if (!subjectMap[quiz.subject]) {
+                    subjectMap[quiz.subject] = {
+                        subject: quiz.subject,
+                        total: 0,
+                        attempted: 0,
+                        correctAttempts: 0,
+                        wrongAttempts: 0,
+                        needReviewCount: 0,
+                        conqueredCount: 0
+                    };
+                }
+                const sm = subjectMap[quiz.subject];
+                sm.total++;
+
+                const uKey = `${quiz.subject}|||${quiz.unit}`;
+                if (!unitMap[uKey]) {
+                    unitMap[uKey] = {
+                        subject: quiz.subject,
+                        unit: quiz.unit,
+                        total: 0,
+                        attempted: 0,
+                        correctAttempts: 0,
+                        wrongAttempts: 0,
+                        needReviewCount: 0,
+                        unsolvedCount: 0
+                    };
+                }
+                const um = unitMap[uKey];
+                um.total++;
+
+                const rec = records[quiz.id];
+                if (rec && ((rec.correctCount || 0) + (rec.wrongCount || 0) > 0)) {
+                    attemptedCount++;
+                    sm.attempted++;
+                    um.attempted++;
+                    sm.correctAttempts += (rec.correctCount || 0);
+                    sm.wrongAttempts += (rec.wrongCount || 0);
+                    um.correctAttempts += (rec.correctCount || 0);
+                    um.wrongAttempts += (rec.wrongCount || 0);
+
+                    const needsReview = (rec.wrongCount || 0) > 0 && (!rec.isCorrect || (rec.streak || 0) < 2);
+                    if (needsReview) {
+                        sm.needReviewCount++;
+                        um.needReviewCount++;
+                        if (!rec.isCorrect) um.unsolvedCount++;
+                        needReviewItems.push({
+                            quiz,
+                            rec,
+                            priority: (!rec.isCorrect ? 100 : 0) + (rec.wrongCount || 0) * 10
+                        });
+                    } else if (rec.isCorrect) {
+                        conqueredCount++;
+                        sm.conqueredCount++;
+                    }
+                }
+            });
+
+            needReviewItems.sort((a, b) => b.priority - a.priority);
+
+            const subjectList = Object.values(subjectMap).map(s => {
+                const totalAttempts = s.correctAttempts + s.wrongAttempts;
+                return {
+                    ...s,
+                    accuracy: totalAttempts > 0 ? Math.round((s.correctAttempts / totalAttempts) * 100) : null
+                };
+            });
+
+            const weakUnits = Object.values(unitMap)
+                .filter(u => u.needReviewCount > 0)
+                .map(u => {
+                    const totalAttempts = u.correctAttempts + u.wrongAttempts;
+                    return {
+                        ...u,
+                        accuracy: totalAttempts > 0 ? Math.round((u.correctAttempts / totalAttempts) * 100) : 0
+                    };
+                })
+                .sort((a, b) => {
+                    if (b.unsolvedCount !== a.unsolvedCount) return b.unsolvedCount - a.unsolvedCount;
+                    if (b.needReviewCount !== a.needReviewCount) return b.needReviewCount - a.needReviewCount;
+                    return a.accuracy - b.accuracy;
+                });
+
+            return {
+                totalPool: pool.length,
+                attemptedCount,
+                conqueredCount,
+                needReviewItems,
+                subjectList,
+                weakUnits
+            };
+        }
+
+        function setExamSubMode(mode) {
+            examSubMode = mode;
+            examWrongDrillDone = false;
+            if (mode === 'analysis') {
+                stopExamTimer();
+            } else if (mode === 'practice') {
+                examWrongDrillQueue = [];
+                currentExamDisplay = null;
+                selectedExamOption = null;
+                isExamAnswerSubmitted = false;
+                examNextUnlockAt = 0;
+            }
+            renderCard();
+        }
+
+        function startExamWrongDrill(subjectFilter, unitFilter) {
+            const analysis = getExamAnalysisData();
+            let items = analysis.needReviewItems;
+            if (subjectFilter && subjectFilter !== '전체') {
+                items = items.filter(it => it.quiz.subject === subjectFilter);
+            }
+            if (unitFilter) {
+                items = items.filter(it => it.quiz.unit === unitFilter);
+            }
+            if (items.length === 0) {
+                alert('선택한 범위에는 지금 복습할 오답이 없어요! 🎉');
+                return;
+            }
+            examWrongDrillQueue = items.map(it => it.quiz);
+            examWrongDrillIndex = 0;
+            examWrongDrillDone = false;
+            examWrongDrillLabel = unitFilter
+                ? `${subjectFilter} · ${unitFilter}`
+                : (subjectFilter && subjectFilter !== '전체' ? `${subjectFilter} 오답` : '전체 기말 오답');
+            examSubMode = 'wrong_drill';
+            currentExamDisplay = createExamDisplayItem(examWrongDrillQueue[0], true);
+            selectedExamOption = null;
+            isExamAnswerSubmitted = false;
+            examQuestionShownAt = Date.now();
+            examNextUnlockAt = 0;
+            examLastElapsedSec = 0;
+            examLastSuspectGuess = false;
+            renderCard();
+        }
+
+        function buildExamScheduleBannerHtml() {
+            let scheduleDetailHtml = '';
+            if (isExamScheduleOpen && typeof EXAM_SCHEDULE_INFO !== 'undefined') {
+                const daysHtml = EXAM_SCHEDULE_INFO.days.map(day => {
+                    const itemsStr = day.items.map(it => `<div>• ${it.period} <strong>${escapeHtml(it.subject)}</strong>: ${escapeHtml(it.range)}</div>`).join('');
+                    return `<div class="exam-sched-day"><div class="exam-sched-day-title">🗓️ ${escapeHtml(day.date)}</div>${itemsStr}</div>`;
+                }).join('');
+                scheduleDetailHtml = `<div class="exam-schedule-detail"><div class="exam-sched-time">⏰ ${escapeHtml(EXAM_SCHEDULE_INFO.entryTime)}</div>${daysHtml}</div>`;
+            }
+            return `
+                <div class="exam-schedule-bar">
+                    <div class="exam-schedule-top">
+                        <div class="exam-dday-badge">
+                            <span>📅 기말고사 (12/14~16)</span>
+                            <span class="exam-dday-pill">${getExamDdayText()}</span>
+                        </div>
+                        <button type="button" class="exam-sched-toggle" onclick="toggleExamSchedule()">${isExamScheduleOpen ? '시간표 접기 ▲' : '시간표·범위 보기 ▼'}</button>
+                    </div>
+                    ${scheduleDetailHtml}
+                </div>
+            `;
+        }
+
+        function renderExamAnalysisBlock(container, analysis, scheduleBannerHtml, submodeTabsHtml) {
+            stopExamTimer();
+            const needCount = analysis.needReviewItems.length;
+            const termLabel = (typeof EXAM_TERM_LABELS !== 'undefined' && typeof EXAM_ACTIVE_TERM !== 'undefined' && EXAM_TERM_LABELS[EXAM_ACTIVE_TERM])
+                ? EXAM_TERM_LABELS[EXAM_ACTIVE_TERM]
+                : '2026 중2 2학기 기말고사';
+
+            // 1) 지금 가장 보강이 필요한 단원 TOP 3
+            let weakBoxHtml = '';
+            if (analysis.weakUnits.length === 0) {
+                weakBoxHtml = `
+                    <div class="exam-weak-box" style="background:#f0fdf4; border-color:#86efac;">
+                        <div class="exam-weak-title" style="color:#166534;">🎯 약점 분석 & 추천 공부 방향</div>
+                        <div style="font-size:12.5px; color:#15803d; line-height:1.55;">
+                            ${analysis.attemptedCount === 0
+                                ? '아직 푼 기말고사 문제가 없어요! [실전 문제 풀기]에서 골고루 풀어보면 부족한 과목·단원이 여기에 자동으로 분석돼요 ✨'
+                                : '지금까지 푼 문제 중 미해결 오답이 없어요! 아주 잘하고 있어요 👏 안 풀어본 새 문제에 계속 도전해 봐요!'}
+                        </div>
+                    </div>
+                `;
+            } else {
+                const topWeak = analysis.weakUnits.slice(0, 3);
+                const first = topWeak[0];
+                const itemsHtml = topWeak.map((u, idx) => {
+                    const safeSubj = escapeHtml(u.subject).replace(/'/g, "\\'");
+                    const safeUnit = escapeHtml(u.unit).replace(/'/g, "\\'");
+                    return `
+                        <div class="exam-weak-item">
+                            <div>
+                                <strong style="color:#9a3412;">${idx + 1}순위 · ${escapeHtml(u.subject)} &gt; ${escapeHtml(u.unit)}</strong>
+                                <div style="font-size:11.5px; color:#64748b; margin-top:2px;">복습 필요 오답 ${u.needReviewCount}개 · 정답률 ${u.accuracy}%</div>
+                            </div>
+                            <button type="button" class="exam-mini-drill-btn" onclick="startExamWrongDrill('${safeSubj}', '${safeUnit}')">오답 풀기</button>
+                        </div>
+                    `;
+                }).join('');
+                weakBoxHtml = `
+                    <div class="exam-weak-box">
+                        <div class="exam-weak-title">🎯 지금 가장 보강이 필요한 단원</div>
+                        <div style="font-size:12px; color:#9a3412; margin-bottom:8px; line-height:1.45;">
+                            👉 먼저 <strong>${escapeHtml(first.subject)} [${escapeHtml(first.unit)}]</strong>부터 틀린 문제를 다시 잡아보면 점수가 가장 빨리 올라요!
+                        </div>
+                        ${itemsHtml}
+                    </div>
+                `;
+            }
+
+            // 2) 과목별 성취도 & 진도 막대 (추후 국·영·수 추가 시 자동 표시)
+            const subjCardsHtml = analysis.subjectList.map(s => {
+                const progressPct = s.total > 0 ? Math.round((s.attempted / s.total) * 100) : 0;
+                const barWidth = s.accuracy !== null ? s.accuracy : progressPct;
+                const barCls = s.accuracy === null ? '' : (s.accuracy >= 80 ? 'good' : (s.accuracy < 65 ? 'weak' : ''));
+                const accLabel = s.accuracy !== null ? `정답률 ${s.accuracy}%` : '아직 미풀이';
+                const safeSubj = escapeHtml(s.subject).replace(/'/g, "\\'");
+                const wrongBtn = s.needReviewCount > 0
+                    ? `<button type="button" class="exam-mini-drill-btn" style="background:#7c3aed;" onclick="startExamWrongDrill('${safeSubj}', '')">오답 ${s.needReviewCount}개 복습</button>`
+                    : `<span style="color:#16a34a; font-weight:bold;">${s.attempted > 0 ? '오답 없음 ✅' : '도전 대기'}</span>`;
+                return `
+                    <div class="exam-subj-card">
+                        <div class="exam-subj-top">
+                            <strong>📘 ${escapeHtml(s.subject)}</strong>
+                            <span style="font-weight:bold; color:${s.accuracy !== null && s.accuracy < 65 ? '#dc2626' : '#4f46e5'};">${accLabel}</span>
+                        </div>
+                        <div class="exam-progress-track">
+                            <div class="exam-progress-fill ${barCls}" style="width:${Math.max(barWidth, s.attempted > 0 ? 8 : 0)}%;"></div>
+                        </div>
+                        <div class="exam-subj-meta">
+                            <span>진도 ${s.attempted} / ${s.total}문제 (정복 ${s.conqueredCount})</span>
+                            ${wrongBtn}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            container.innerHTML = `
+                <section class="exam-quiz-card">
+                    <div class="exam-heading">📚 기말고사 대비</div>
+                    <p class="exam-subtitle">취약 과목·단원 분석 & 틀린 문제 집중 복습</p>
+                    ${scheduleBannerHtml}
+                    ${submodeTabsHtml}
+
+                    <div class="exam-analysis-summary">
+                        <div class="exam-analysis-stat">
+                            <div class="val">${analysis.attemptedCount}/${analysis.totalPool}</div>
+                            <div class="lbl">풀어본 문제</div>
+                        </div>
+                        <div class="exam-analysis-stat">
+                            <div class="val" style="color:${needCount > 0 ? '#dc2626' : '#16a34a'};">${needCount}개</div>
+                            <div class="lbl">복습 필요 오답</div>
+                        </div>
+                        <div class="exam-analysis-stat">
+                            <div class="val" style="color:#059669;">${analysis.conqueredCount}개</div>
+                            <div class="lbl">정복 완료 ✅</div>
+                        </div>
+                    </div>
+
+                    <button type="button" class="exam-drill-cta" onclick="startExamWrongDrill('전체', '')" ${needCount === 0 ? 'disabled' : ''}>
+                        ${needCount > 0 ? `🔥 기말 틀린 문제 전체 집중 복습 (${needCount}문제)` : '🎉 지금 복습할 기말 오답이 없어요!'}
+                    </button>
+
+                    ${weakBoxHtml}
+
+                    <div style="font:14px 'Jua',sans-serif; color:#475569; margin:4px 0 8px;">📊 과목별 성취도 & 진도 (국·영·수 추가 시 자동 확장)</div>
+                    <div class="exam-subj-list">${subjCardsHtml}</div>
+
+                    <div class="exam-archive-note">
+                        📦 <strong>${escapeHtml(termLabel)}</strong> 누적 문제 은행 연동 중<br>
+                        시험이 끝난 뒤에도 문제와 오답 기록은 버리지 않고 학기별로 누적 보관됩니다.
+                    </div>
+                </section>
+            `;
         }
 
         function renderExamQuiz(container) {
-            const questions = getExamQuestions();
-            if (currentExamIndex >= questions.length) currentExamIndex = 0;
-            const quiz = questions[currentExamIndex];
-            if (!quiz) {
-                container.innerHTML = `<section class="exam-quiz-card"><div class="exam-heading">📚 기말고사 대비</div><p class="exam-subtitle">기존 과학·역사 워크북 내용으로 만든 복습 퀴즈</p><div style="text-align:center; padding:30px 10px; color:#64748b; font-size:15px; font-weight:bold;">아직 등록된 문제가 없습니다.</div><p class="exam-note">※ 기말고사 퀴즈는 일반상식 퀴즈의 50원 적립과 별도로 기록됩니다.</p></section>`;
+            // 기말고사 탭 진입 시에도 과거 Supabase 기록 1회 동기화하여 취약점 분석에 반영
+            if (!hasReviewSynced && !isReviewSyncing) {
+                syncReviewHistoryFromSupabase();
+            }
+
+            const analysis = getExamAnalysisData();
+            const needReviewCount = analysis.needReviewItems.length;
+            const scheduleBannerHtml = buildExamScheduleBannerHtml();
+            const submodeTabsHtml = `
+                <div class="exam-submode-tabs">
+                    <button type="button" class="exam-submode-btn ${examSubMode === 'practice' ? 'active' : ''}" onclick="setExamSubMode('practice')">📝 실전 문제 풀기</button>
+                    <button type="button" class="exam-submode-btn ${examSubMode === 'analysis' || examSubMode === 'wrong_drill' ? 'active' : ''}" onclick="setExamSubMode('analysis')">📊 취약점 분석·복습 (${needReviewCount})</button>
+                </div>
+            `;
+
+            // 📊 취약점 분석 & 오답 복습 블록 화면
+            if (examSubMode === 'analysis') {
+                renderExamAnalysisBlock(container, analysis, scheduleBannerHtml, submodeTabsHtml);
                 return;
             }
-            const optionsHtml = quiz.options.map((opt, idx) => {
+
+            // 🔥 기말 오답 집중 복습 완료 화면
+            if (examSubMode === 'wrong_drill' && examWrongDrillDone) {
+                stopExamTimer();
+                container.innerHTML = `
+                    <section class="exam-quiz-card">
+                        <div class="exam-heading">📚 기말고사 대비</div>
+                        <p class="exam-subtitle">기말 오답 집중 복습 완료!</p>
+                        ${scheduleBannerHtml}
+                        ${submodeTabsHtml}
+                        <div style="text-align:center; padding:26px 12px; background:#f0fdf4; border:1.5px solid #86efac; border-radius:18px; margin-bottom:14px;">
+                            <div style="font-size:38px; margin-bottom:8px;">🎉</div>
+                            <div style="font:20px 'Jua',sans-serif; color:#166534; margin-bottom:6px;">[${escapeHtml(examWrongDrillLabel)}] 복습 완료!</div>
+                            <p style="font-size:13px; color:#15803d; margin:0 0 14px; line-height:1.55;">
+                                틀렸던 문제를 끝까지 다시 풀어냈어요! 👏<br>
+                                분석 화면에서 남은 약점을 확인하거나 새 문제에 도전해 봐요.
+                            </p>
+                            <button type="button" class="exam-check-btn" style="margin-top:0;" onclick="setExamSubMode('analysis')">📊 취약점 분석 다시 보기</button>
+                            <button type="button" class="exam-next-btn" style="margin-top:8px;" onclick="setExamSubMode('practice')">📝 골고루 실전 문제 계속 풀기</button>
+                        </div>
+                    </section>
+                `;
+                return;
+            }
+
+            const isWrongDrill = (examSubMode === 'wrong_drill');
+            const questions = isWrongDrill ? examWrongDrillQueue : getExamQuestions();
+            const display = isWrongDrill ? currentExamDisplay : ensureCurrentExamDisplay();
+            if (!display) {
+                stopExamTimer();
+                container.innerHTML = `<section class="exam-quiz-card"><div class="exam-heading">📚 기말고사 대비</div><p class="exam-subtitle">중2 2학기 기말고사 선택형 대비</p>${scheduleBannerHtml}${submodeTabsHtml}<div style="text-align:center; padding:30px 10px; color:#64748b; font-size:15px; font-weight:bold;">아직 등록된 문제가 없습니다.</div><p class="exam-note">※ 기말고사 퀴즈는 일반상식 퀴즈의 50원 적립과 별도로 기록됩니다.</p></section>`;
+                return;
+            }
+
+            const quiz = display.quiz;
+            const now = Date.now();
+            const elapsedSec = isExamAnswerSubmitted
+                ? examLastElapsedSec
+                : Math.max(0, Math.floor((now - examQuestionShownAt) / 1000));
+            const readRem = Math.max(0, Math.ceil((examQuestionShownAt + EXAM_MIN_READ_SEC * 1000 - now) / 1000));
+            const reviewRem = Math.max(0, Math.ceil((examNextUnlockAt - now) / 1000));
+            const cooldownRem = Math.max(0, Math.ceil((examCooldownUntil - now) / 1000));
+
+            // 과목별 버튼 생성 (실전 풀기 모드에서만 표시)
+            let topControlsHtml = '';
+            if (isWrongDrill) {
+                topControlsHtml = `
+                    <div class="exam-drill-header">
+                        <span>🔥 기말 오답 집중 복습: ${escapeHtml(examWrongDrillLabel)}</span>
+                        <button type="button" class="exam-back-btn" onclick="setExamSubMode('analysis')">← 분석 보기</button>
+                    </div>
+                `;
+            } else {
+                const subjectCounts = {};
+                EXAM_QUIZ_POOL.forEach(q => {
+                    subjectCounts[q.subject] = (subjectCounts[q.subject] || 0) + 1;
+                });
+                const subjectNames = Object.keys(subjectCounts);
+                const filtersHtml = [
+                    `<button type="button" class="exam-filter-btn ${currentExamSubject === '전체' ? 'active' : ''}" onclick="setExamSubject('전체')">🎲 골고루 (${EXAM_QUIZ_POOL.length})</button>`,
+                    ...subjectNames.map(subj => `<button type="button" class="exam-filter-btn ${currentExamSubject === subj ? 'active' : ''}" onclick="setExamSubject('${subj}')">${escapeHtml(subj)} (${subjectCounts[subj]})</button>`)
+                ].join('');
+                topControlsHtml = `<div class="exam-filters">${filtersHtml}</div>`;
+            }
+
+            const retryBannerHtml = (!isWrongDrill && display.isRetry)
+                ? `<div class="exam-retry-banner">🔁 방금 틀린 문제 다시 풀기! (보기 순서가 바뀌었어요)</div>`
+                : '';
+
+            const optionsHtml = display.options.map((opt, idx) => {
                 let cls = 'exam-option-btn';
-                if (isExamAnswerSubmitted && idx === quiz.answer) cls += ' correct';
+                if (isExamAnswerSubmitted && idx === display.answer) cls += ' correct';
                 else if (isExamAnswerSubmitted && idx === selectedExamOption) cls += ' wrong';
                 else if (!isExamAnswerSubmitted && idx === selectedExamOption) cls += ' selected';
-                return `<button type="button" class="${cls}" onclick="selectExamOption(${idx})" ${isExamAnswerSubmitted ? 'disabled' : ''}><span>${idx+1}</span>${escapeHtml(opt)}</button>`;
+                return `<button type="button" class="${cls}" onclick="selectExamOption(${idx})" ${isExamAnswerSubmitted ? 'disabled' : ''}><span>${idx + 1}</span>${escapeHtml(opt)}</button>`;
             }).join('');
-            const feedback = isExamAnswerSubmitted ? `<div class="exam-feedback ${selectedExamOption === quiz.answer ? 'correct' : 'wrong'}"><strong>${selectedExamOption === quiz.answer ? '정답이에요! 🎉' : '아쉬워요. 정답을 확인해 봐요.'}</strong><p>정답: ${escapeHtml(quiz.options[quiz.answer])}</p><p>${escapeHtml(quiz.explanation)}</p><button type="button" class="exam-next-btn" onclick="nextExamQuiz()">다음 문제 ▶</button></div>` : `<button type="button" class="exam-check-btn" onclick="submitExamAnswer()" ${selectedExamOption === null ? 'disabled' : ''}>정답 확인하기</button>`;
-            container.innerHTML = `<section class="exam-quiz-card"><div class="exam-heading">📚 기말고사 대비</div><p class="exam-subtitle">기존 과학·역사 워크북 내용으로 만든 복습 퀴즈</p><div class="exam-meta"><span>${quiz.subject} · ${escapeHtml(quiz.unit)}</span><span>${currentExamIndex + 1} / ${questions.length}</span></div><div class="exam-category">${escapeHtml(quiz.category)}</div><div class="exam-question">${escapeHtml(quiz.question)}</div><div class="exam-options">${optionsHtml}</div>${feedback}<p class="exam-note">※ 기말고사 퀴즈는 일반상식 퀴즈의 50원 적립과 별도로 기록됩니다.</p></section>`;
+
+            let actionHtml = '';
+            if (isExamAnswerSubmitted) {
+                const isCorrect = selectedExamOption === display.answer;
+                const waitRem = Math.max(reviewRem, cooldownRem);
+                const nextBtnText = waitRem > 0
+                    ? (cooldownRem >= reviewRem && cooldownRem > 0
+                        ? `👀 잠깐 숨 고르기 (${cooldownRem}초 후 다음 문제)`
+                        : `💡 해설을 꼼꼼히 읽어보세요 (${reviewRem}초 후 이동)`)
+                    : '다음 문제 ▶';
+                const retryNotice = !isCorrect
+                    ? `<p style="font-size:12px; color:#c2410c; font-weight:bold;">🔁 이 문제는 잠시 뒤 보기 순서를 바꿔 한 번 더 출제돼요!</p>`
+                    : '';
+                const speedBadge = examLastSuspectGuess
+                    ? `<p style="font-size:12px; color:#b91c1c; font-weight:bold;">⚠️ 풀이 시간 ${examLastElapsedSec}초 (너무 빨리 찍은 기록으로 표시됐어요)</p>`
+                    : `<p style="font-size:12px; color:#475569;">⏱️ 풀이 시간: ${examLastElapsedSec}초</p>`;
+                const cooldownHtml = cooldownRem > 0
+                    ? `<div id="exam-cooldown-box" class="exam-cooldown-box"><strong>👀 잠깐! 너무 빨리 넘기거나 연속으로 틀리고 있어요.</strong><span id="exam-cooldown-msg">문제를 끝까지 천천히 읽고 풀어볼까요? (${cooldownRem}초 후 계속할 수 있어요)</span></div>`
+                    : '';
+
+                actionHtml = `
+                    <div class="exam-feedback ${isCorrect ? 'correct' : 'wrong'}">
+                        <strong>${isCorrect ? '정답이에요! 🎉' : '아쉬워요. 해설을 꼭 읽어봐요!'}</strong>
+                        <p>정답: ${escapeHtml(display.options[display.answer])}</p>
+                        <p>${escapeHtml(quiz.explanation)}</p>
+                        ${retryNotice}
+                        ${speedBadge}
+                        ${cooldownHtml}
+                        <button type="button" id="exam-next-btn" class="exam-next-btn" onclick="nextExamQuiz()" ${waitRem > 0 ? 'disabled' : ''}>${nextBtnText}</button>
+                    </div>
+                `;
+            } else {
+                let checkDisabled = false;
+                let checkText = '정답 확인하기';
+                if (cooldownRem > 0) {
+                    checkDisabled = true;
+                    checkText = `👀 잠깐 쉬어가기 (${cooldownRem}초 후 제출 가능)`;
+                } else if (readRem > 0) {
+                    checkDisabled = true;
+                    checkText = selectedExamOption !== null
+                        ? `⏳ 조금 더 생각해 봐요! (${readRem}초 후 정답 확인)`
+                        : `📖 문제를 꼼꼼히 읽어봐요 (${readRem}초)`;
+                } else if (selectedExamOption === null) {
+                    checkDisabled = true;
+                    checkText = '보기를 선택한 뒤 정답 확인하기';
+                }
+                const cooldownHtml = cooldownRem > 0
+                    ? `<div id="exam-cooldown-box" class="exam-cooldown-box"><strong>👀 잠깐! 숨 한 번 고르고 천천히 읽어볼까요?</strong><span id="exam-cooldown-msg">문제를 끝까지 천천히 읽고 풀어볼까요? (${cooldownRem}초 후 계속할 수 있어요)</span></div>`
+                    : '';
+                actionHtml = `${cooldownHtml}<button type="button" id="exam-check-btn" class="exam-check-btn" onclick="submitExamAnswer()" ${checkDisabled ? 'disabled' : ''}>${checkText}</button>`;
+            }
+
+            const progressText = isWrongDrill
+                ? `오답 ${examWrongDrillIndex + 1} / ${examWrongDrillQueue.length}`
+                : (display.isRetry ? '오답 재도전 🔁' : `${currentExamIndex + 1} / ${questions.length}`);
+
+            container.innerHTML = `
+                <section class="exam-quiz-card">
+                    <div class="exam-heading">📚 기말고사 대비</div>
+                    <p class="exam-subtitle">중2 2학기 선택형 대비 · 과목 골고루 출제</p>
+                    ${scheduleBannerHtml}
+                    ${submodeTabsHtml}
+                    ${topControlsHtml}
+                    <div class="exam-status-bar">
+                        <span id="exam-live-timer" class="exam-timer-badge">⏱️ ${String(elapsedSec).padStart(2, '0')}초</span>
+                        <span>📝 풀이 시간과 정오답이 학습 기록에 저장돼요</span>
+                    </div>
+                    ${retryBannerHtml}
+                    <div class="exam-meta">
+                        <span>${escapeHtml(quiz.subject)} · ${escapeHtml(quiz.unit)}</span>
+                        <span>${progressText}</span>
+                    </div>
+                    <div class="exam-category">${escapeHtml(quiz.category)}</div>
+                    <div class="exam-question">${escapeHtml(quiz.question)}</div>
+                    <div class="exam-options">${optionsHtml}</div>
+                    ${actionHtml}
+                    <p class="exam-note">※ 기말고사 퀴즈는 일반상식 퀴즈의 50원 적립과 별도로 기록됩니다.</p>
+                </section>
+            `;
+
+            startExamTimer();
         }
 
         function setExamSubject(subject) {
             currentExamSubject = subject;
+            examSubMode = 'practice';
+            examQuizQueue = buildExamQueue(subject);
+            examQueueSubject = subject;
             currentExamIndex = 0;
+            examRetryQueue = [];
+            currentExamDisplay = null;
             selectedExamOption = null;
             isExamAnswerSubmitted = false;
+            examNextUnlockAt = 0;
             renderCard();
         }
 
@@ -949,13 +1762,57 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         async function submitExamAnswer() {
+            const now = Date.now();
             if (selectedExamOption === null || isExamAnswerSubmitted) return;
-            const quiz = getExamQuestions()[currentExamIndex];
-            if (!quiz) return;
-            isExamAnswerSubmitted = true;
-            const isCorrect = selectedExamOption === quiz.answer;
+            if (now < examQuestionShownAt + EXAM_MIN_READ_SEC * 1000) return;
+            if (now < examCooldownUntil) return;
 
-            // 🧠 UniversalReviewManager에 시험 퀴즈 오답/정답 상태 기록 (망각곡선 복습 큐에 등록)
+            const isWrongDrill = (examSubMode === 'wrong_drill');
+            const display = isWrongDrill ? currentExamDisplay : ensureCurrentExamDisplay();
+            if (!display) return;
+            const quiz = display.quiz;
+
+            isExamAnswerSubmitted = true;
+            const isCorrect = selectedExamOption === display.answer;
+            const elapsedSec = Math.max(1, Math.round((now - examQuestionShownAt) / 1000));
+            examLastElapsedSec = elapsedSec;
+
+            // 고속 찍기 및 연속 오답 감지
+            const isFast = elapsedSec <= EXAM_FAST_THRESHOLD_SEC;
+            examFastStreak = isFast ? (examFastStreak + 1) : 0;
+            examWrongStreak = isCorrect ? 0 : (examWrongStreak + 1);
+            const suspectGuess = (!isCorrect && isFast) || (examFastStreak >= 3);
+            examLastSuspectGuess = suspectGuess;
+
+            if (!isCorrect) {
+                // ② 오답 시 해설 강제 확인 5초 + 재출제 예약
+                examNextUnlockAt = now + EXAM_MIN_WRONG_REVIEW_SEC * 1000;
+                if (isWrongDrill) {
+                    const remainingHasIt = examWrongDrillQueue.slice(examWrongDrillIndex + 1).some(q => q.id === quiz.id);
+                    if (!remainingHasIt) {
+                        examWrongDrillQueue.push(quiz);
+                    }
+                } else {
+                    const alreadyQueued = examRetryQueue.some(item => item.quiz.id === quiz.id);
+                    if (!alreadyQueued) {
+                        examRetryQueue.push({ quiz, waitSteps: 2 });
+                    }
+                }
+            } else {
+                examNextUnlockAt = 0;
+            }
+
+            // ③ 연속 3회 고속 찍기 또는 연속 3오답 시 10초 쿨다운 경고
+            if (examFastStreak >= 3 || examWrongStreak >= 3) {
+                examCooldownUntil = now + EXAM_COOLDOWN_SEC * 1000;
+                examFastStreak = 0;
+                examWrongStreak = 0;
+            }
+
+            const chosenText = display.options[selectedExamOption];
+            const answerText = display.options[display.answer];
+
+            // 🧠 UniversalReviewManager에 시험 퀴즈 오답/정답 상태 기록
             if (typeof UniversalReviewManager !== 'undefined') {
                 UniversalReviewManager.recordAttempt({
                     id: quiz.id || `EXAM_${quiz.subject}_${currentExamIndex}`,
@@ -967,23 +1824,29 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     options: quiz.options,
                     answer: quiz.answer,
                     explanation: quiz.explanation,
-                    chosen: quiz.options[selectedExamOption],
+                    chosen: chosenText,
                     isCorrect: isCorrect,
                     user: userNickname || '아람'
                 });
             }
             try {
                 const detail = JSON.stringify({
+                    questionId: quiz.id,
+                    term: quiz.term || (typeof EXAM_ACTIVE_TERM !== 'undefined' ? EXAM_ACTIVE_TERM : '2026-2-기말'),
                     category: quiz.category,
                     subject: quiz.subject,
                     unit: quiz.unit,
                     question: quiz.question,
-                    chosen: quiz.options[selectedExamOption],
-                    answer: quiz.options[quiz.answer],
+                    chosen: chosenText,
+                    answer: answerText,
                     isCorrect,
+                    elapsedSec,
+                    suspectGuess,
+                    isRetry: !!display.isRetry,
+                    isExamWrongDrill: isWrongDrill,
                     explanation: quiz.explanation,
                     user: userNickname || '아람',
-                    source: '기말고사 대비 워크북'
+                    source: isWrongDrill ? '기말고사 오답 집중 복습' : '기말고사 대비 워크북'
                 });
                 const { error } = await supabaseClient.from('study_logs').insert([{
                     subject: 'EXAM_QUIZ',
@@ -999,10 +1862,57 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         function nextExamQuiz() {
+            const now = Date.now();
+            if (now < examNextUnlockAt || now < examCooldownUntil) return;
+
+            if (examSubMode === 'wrong_drill') {
+                examWrongDrillIndex++;
+                if (examWrongDrillIndex >= examWrongDrillQueue.length) {
+                    examWrongDrillDone = true;
+                    currentExamDisplay = null;
+                } else {
+                    currentExamDisplay = createExamDisplayItem(examWrongDrillQueue[examWrongDrillIndex], true);
+                }
+                selectedExamOption = null;
+                isExamAnswerSubmitted = false;
+                examQuestionShownAt = Date.now();
+                examNextUnlockAt = 0;
+                examLastElapsedSec = 0;
+                examLastSuspectGuess = false;
+                renderCard();
+                return;
+            }
+
             const questions = getExamQuestions();
-            currentExamIndex = (currentExamIndex + 1) % questions.length;
+            if (!questions.length) return;
+
+            const wasNormalQuestion = !currentExamDisplay || !currentExamDisplay.isRetry;
+            if (wasNormalQuestion) {
+                currentExamIndex = (currentExamIndex + 1) % questions.length;
+                if (currentExamIndex === 0) {
+                    examQuizQueue = buildExamQueue(currentExamSubject);
+                }
+            }
+
+            // 대기 중인 오답 재출제 카운트 감소
+            examRetryQueue.forEach(item => {
+                if (item.waitSteps > 0) item.waitSteps--;
+            });
+
+            const readyIdx = examRetryQueue.findIndex(item => item.waitSteps <= 0);
+            if (readyIdx >= 0) {
+                const retryItem = examRetryQueue.splice(readyIdx, 1)[0];
+                currentExamDisplay = createExamDisplayItem(retryItem.quiz, true);
+            } else {
+                currentExamDisplay = createExamDisplayItem(examQuizQueue[currentExamIndex], false);
+            }
+
             selectedExamOption = null;
             isExamAnswerSubmitted = false;
+            examQuestionShownAt = Date.now();
+            examNextUnlockAt = 0;
+            examLastElapsedSec = 0;
+            examLastSuspectGuess = false;
             renderCard();
         }
 
@@ -1667,6 +2577,24 @@ async function insertStudyLog(subject, content, detail) {
         let currentExamIndex = 0;
         let selectedExamOption = null;
         let isExamAnswerSubmitted = false;
+        let examQuizQueue = [];
+        let examQueueSubject = null;
+        let examRetryQueue = [];
+        let currentExamDisplay = null;
+        let examQuestionShownAt = 0;
+        let examNextUnlockAt = 0;
+        let examCooldownUntil = 0;
+        let examFastStreak = 0;
+        let examWrongStreak = 0;
+        let examLastElapsedSec = 0;
+        let examLastSuspectGuess = false;
+        let examCountdownTimer = null;
+        let isExamScheduleOpen = false;
+        let examSubMode = 'practice'; // 'practice' | 'analysis' | 'wrong_drill'
+        let examWrongDrillQueue = [];
+        let examWrongDrillIndex = 0;
+        let examWrongDrillLabel = '';
+        let examWrongDrillDone = false;
 
         // ===================================================
         // 상식 퀴즈 100원 저금통 시스템 State
@@ -2429,15 +3357,15 @@ async function insertStudyLog(subject, content, detail) {
             isQuizLogsLoading = true;
             const targetChild = getTargetChild();
             try {
-                // 내 자녀 퀴즈 로그 & 전체 아이들(교차 분석용) 퀴즈 로그 병렬 조회
+                // 내 자녀 퀴즈 로그(상식 + 기말고사 대비) & 전체 아이들(교차 분석용) 퀴즈 로그 병렬 조회
                 const [myChildRes, allChildrenRes] = await Promise.all([
                     supabaseClient
                         .from('study_logs')
                         .select('*')
-                        .eq('subject', 'COMMON_QUIZ')
+                        .in('subject', ['COMMON_QUIZ', 'EXAM_QUIZ'])
                         .eq('creator', targetChild)
                         .order('created_at', { ascending: false })
-                        .limit(50),
+                        .limit(80),
                     supabaseClient
                         .from('study_logs')
                         .select('*')
@@ -2573,14 +3501,20 @@ async function insertStudyLog(subject, content, detail) {
                 const p = item.parsed;
                 const d = new Date(item.created_at);
                 const timeStr = `${d.getMonth() + 1}월 ${d.getDate()}일 ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+                const tagLabel = item.subject === 'EXAM_QUIZ'
+                    ? `기말/${p.subject || '과목'}${p.unit ? '·' + p.unit : ''}`
+                    : (p.category || '상식');
+                const elapsedNote = (typeof p.elapsedSec === 'number')
+                    ? ` (소요 ${p.elapsedSec}초${p.suspectGuess ? ' · 🚨찍기 의심' : ''})`
+                    : '';
                 
-                text += `${idx + 1}. [${p.category || '상식'}] ${p.question || item.content}\n`;
+                text += `${idx + 1}. [${tagLabel}] ${p.question || item.content}\n`;
                 text += `   ❌ ${targetChild}이가 고른 답: ${p.chosen || '(미선택)'}\n`;
                 text += `   ⭕ 실제 정답: ${p.answer || '(정답 미표기)'}\n`;
                 if (p.explanation) {
                     text += `   💡 핵심 해설: ${p.explanation}\n`;
                 }
-                text += `   🕒 풀이 시간: ${timeStr}\n\n`;
+                text += `   🕒 풀이 시간: ${timeStr}${elapsedNote}\n\n`;
             });
 
             text += `--------------------------------------------------\n`;
@@ -2881,16 +3815,49 @@ async function insertStudyLog(subject, content, detail) {
             const totalCount = recentQuizLogs.length;
             let correctCount = 0;
             let wrongCount = 0;
+            let suspectGuessCount = 0;
+            let examElapsedSum = 0;
+            let examElapsedCount = 0;
+            const examSubjectStats = {};
 
             const parsedLogs = recentQuizLogs.map(l => {
                 let d = {};
                 try { d = JSON.parse(l.detail); } catch(e) { d = { isCorrect: false }; }
                 if (d.isCorrect) correctCount++;
                 else wrongCount++;
+                if (d.suspectGuess) suspectGuessCount++;
+                if (l.subject === 'EXAM_QUIZ') {
+                    const subj = d.subject || '기타';
+                    if (!examSubjectStats[subj]) examSubjectStats[subj] = { total: 0, correct: 0 };
+                    examSubjectStats[subj].total++;
+                    if (d.isCorrect) examSubjectStats[subj].correct++;
+                    if (typeof d.elapsedSec === 'number') {
+                        examElapsedSum += d.elapsedSec;
+                        examElapsedCount++;
+                    }
+                }
                 return { ...l, parsed: d };
             });
 
             const accuracy = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+
+            const examSubjKeys = Object.keys(examSubjectStats);
+            let examSummaryHtml = '';
+            if (examSubjKeys.length > 0) {
+                const chips = examSubjKeys.map(subj => {
+                    const st = examSubjectStats[subj];
+                    const rate = Math.round((st.correct / st.total) * 100);
+                    const cls = rate >= 80 ? 'good' : (rate < 65 ? 'weak' : '');
+                    return `<span class="quiz-exam-subj-chip ${cls}">📚 ${escapeHtml(subj)} ${rate}% (${st.correct}/${st.total})</span>`;
+                }).join('');
+                examSummaryHtml += `<div class="quiz-exam-subject-row">${chips}</div>`;
+            }
+            if (suspectGuessCount > 0 || examElapsedCount > 0) {
+                const avgSec = examElapsedCount > 0 ? Math.round(examElapsedSum / examElapsedCount) : null;
+                const avgText = avgSec !== null ? `기말 평균 풀이시간 ${avgSec}초` : '';
+                const guessText = suspectGuessCount > 0 ? `🚨 찍기 의심 ${suspectGuessCount}건` : '✅ 찍기 의심 없음';
+                examSummaryHtml += `<div class="quiz-guess-alert-bar">${guessText}${avgText ? ` · ⏱️ ${avgText}` : ''}</div>`;
+            }
 
             let logItemsHtml = '';
             if (parsedLogs.length === 0) {
@@ -2903,17 +3870,30 @@ async function insertStudyLog(subject, content, detail) {
                 logItemsHtml = parsedLogs.map(item => {
                     const p = item.parsed;
                     const isCor = !!p.isCorrect;
+                    const isExam = item.subject === 'EXAM_QUIZ';
                     const dateObj = new Date(item.created_at);
                     const timeStr = `${dateObj.getMonth() + 1}월 ${dateObj.getDate()}일 ${dateObj.getHours().toString().padStart(2, '0')}:${dateObj.getMinutes().toString().padStart(2, '0')}`;
+                    const mainTag = isExam
+                        ? (isCor ? `📚 기말[${escapeHtml(p.subject || '')}] ⭕ 정답` : `📚 기말[${escapeHtml(p.subject || '')}] ❌ 오답`)
+                        : (isCor ? '⭕ 정답 (+50원)' : '❌ 오답');
+                    const elapsedBadge = (typeof p.elapsedSec === 'number')
+                        ? `<span class="quiz-time-badge">⏱️ ${p.elapsedSec}초</span>`
+                        : '';
+                    const guessBadge = p.suspectGuess
+                        ? `<span class="quiz-guess-badge">🚨 찍기 의심</span>`
+                        : '';
+                    const qLabel = isExam
+                        ? `${p.unit || p.subject || '기말'}`
+                        : (p.category || '상식');
 
                     return `
                         <div class="quiz-log-item ${isCor ? 'correct' : 'wrong'}">
                             <div class="quiz-log-top">
-                                <span class="quiz-log-tag">${isCor ? '⭕ 정답 (+50원)' : '❌ 오답'}</span>
+                                <span class="quiz-log-tag">${mainTag}${elapsedBadge}${guessBadge}</span>
                                 <span class="quiz-log-time">🕒 ${timeStr}</span>
                             </div>
                             <div class="quiz-log-question">
-                                [${escapeHtml(p.category || '상식')}] ${escapeHtml(p.question || item.content)}
+                                [${escapeHtml(qLabel)}] ${escapeHtml(p.question || item.content)}
                             </div>
                             <div class="quiz-log-detail">
                                 ${isCor 
@@ -3005,12 +3985,14 @@ async function insertStudyLog(subject, content, detail) {
                         </div>
                     </div>
 
+                    ${examSummaryHtml}
+
                     ${generateCommonTrapsHtml()}
 
                     ${aiBoxHtml}
 
                     <div style="font-size:12px; font-weight:bold; color:#475569; margin-bottom:8px; margin-top:14px; display:flex; justify-content:space-between; align-items:center;">
-                        <span>📝 최근 풀이 상세 내역 (최근 50개):</span>
+                        <span>📝 최근 풀이 상세 내역 (최근 80개):</span>
                         <span style="font-size:11px; color:#94a3b8; font-weight:normal;">틀린 문제는 붉은색 라벨</span>
                     </div>
                     <div class="quiz-log-list">
