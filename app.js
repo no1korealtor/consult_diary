@@ -4186,18 +4186,18 @@ async function insertStudyLog(subject, content, detail) {
                     <button onclick="toggleDadPreview(true)" style="margin-top:10px; background:linear-gradient(135deg, #a18cd1 0%, #fbc2eb 100%); color:white; border:none; padding:6px 14px; border-radius:14px; font-size:13px; font-weight:bold; cursor:pointer; font-family:'Jua', sans-serif; box-shadow:0 2px 6px rgba(0,0,0,0.1);">👀 아람이 화면(달력) 미리보기</button>
                 </div>
 
-                <!-- 아빠 관리자 2단 탭: [📅 출결·생활·과제 관리] vs [📚 학습관리 & 퀴즈·보상] -->
+                <!-- 아빠 관리자 2단 탭: [📅 출결·생활·과제 관리] vs [📊 퀴즈 리포트 & 보상] -->
                 <div class="dad-subnav-container">
                     <button type="button" class="dad-subnav-btn ${currentDadSubTab === 'life' ? 'active' : ''}" onclick="switchDadSubTab('life')">
                         <span>📋</span> 출결 · 생활 · 과제 코칭
                     </button>
                     <button type="button" class="dad-subnav-btn ${currentDadSubTab === 'study' ? 'active' : ''}" onclick="switchDadSubTab('study')">
-                        <span>📚</span> 학습 관리 &amp; 퀴즈 · 보상
+                        <span>📊</span> 퀴즈 리포트 &amp; 보상 관리
                     </button>
                 </div>
 
                 ${currentDadSubTab === 'life' ? `
-                <!-- ================= 탭 1: 출결 & 생활 & 과제 ================= -->
+                <!-- ================= 탭 1: 출결 & 생활 & 공부 태도 & 과제 (날짜별 통합 기록) ================= -->
                 <!-- 🎯 아빠가 준 특별 미션 & 과제 카드 (아람이 화면) -->
                 ${generateChildMissionBoxHtml()}
 
@@ -4267,92 +4267,8 @@ async function insertStudyLog(subject, content, detail) {
                     ` : ''}
                 </div>
 
-                <!-- 2) 내준 과제 관리 (Assignments) -->
-                <div class="coaching-section">
-                    <div class="coaching-section-title">
-                        <span>📝 내준 과제 (숙제 체크)</span>
-                        <span style="font-size:11px; color:#64748b; font-weight:normal;">완료 시 체크박스 클릭</span>
-                    </div>
-                    <div class="task-list" id="assignment-list">
-                        ${assignmentsHtml}
-                    </div>
-                    <div class="task-input-row">
-                        <input type="text" id="new-assignment-input" class="task-input" placeholder="새 과제 입력 (예: 수학 익힘책 20~24p 풀기)" onkeydown="if(event.key==='Enter') addAssignment()">
-                        <input type="date" id="new-assignment-date" class="habit-date-picker" style="padding:6px; font-size:12px;" title="마감일">
-                        <button type="button" class="task-add-btn" onclick="addAssignment()">과제 추가</button>
-                    </div>
-                </div>
-
-                <!-- 3) 함께 하기로 한 약속 (Commitments) -->
-                <div class="coaching-section">
-                    <div class="coaching-section-title">
-                        <span>🤝 함께 하기로 한 약속</span>
-                        <span style="font-size:11px; color:#64748b; font-weight:normal;">서로 약속한 실천 사항</span>
-                    </div>
-                    <div class="task-list" id="promise-list">
-                        ${promisesHtml}
-                    </div>
-                    <div class="task-input-row">
-                        <input type="text" id="new-promise-input" class="task-input" placeholder="함께할 약속 입력 (예: 자기 전 가방 미리 싸놓기)" onkeydown="if(event.key==='Enter') addPromise()">
-                        <button type="button" class="task-add-btn" onclick="addPromise()">약속 추가</button>
-                    </div>
-                </div>
-
-                <!-- 4) 칭찬 메모 / 응원 한마디 -->
-                <div class="habit-form-group" style="margin-top:16px;">
-                    <div class="habit-form-label">
-                        <span>💌 아람이에게 전할 응원 한마디 / 코칭 피드백</span>
-                    </div>
-                    <input type="text" id="habit-memo-input" class="habit-memo-input" placeholder="예: 약속한 과제를 스스로 먼저 끝낸 아람이 최고야! 💕" value="${escapeHtml(draftMemo)}" oninput="draftMemo = this.value" maxlength="80">
-                </div>
-
-                <!-- 저장 및 삭제 액션 바 -->
-                <div class="habit-action-bar">
-                    <button type="button" id="habit-save-btn" class="habit-save-btn" onclick="saveHabitRecord()">
-                        💾 ${hasRecord ? '기록 수정하기' : '기록 저장하기'} 💖
-                    </button>
-                    ${hasRecord ? `<button type="button" class="habit-delete-btn" onclick="deleteHabitRecord()" title="기록 삭제">🗑️ 삭제</button>` : ''}
-                </div>
-
-                <!-- 주간 달력 스트립 (기본 1주일 단위) -->
-                ${generateHabitWeekStripHtml(true)}
-
-                <!-- 필요할 때만 월간 달력 전체보기 토글 버튼 -->
-                <div style="text-align:center; margin-top:16px;">
-                    <button type="button" class="habit-toggle-month-btn" onclick="toggleHabitMonthCalendar()">
-                        ${isHabitMonthExpanded ? '▲ 월간 달력 접기' : '📅 월간 달력 전체보기 ▾'}
-                    </button>
-                </div>
-
-                <!-- 월간 달력 (펼쳤을 때만 표시) -->
-                ${isHabitMonthExpanded ? `
-                <div id="habit-dad-month-section" style="margin-top:14px;">
-                    <div style="margin-top:10px; padding-top:14px; border-top: 1px dashed #ffd1dc;">
-                        <div style="font-family:'Jua', sans-serif; font-size:15px; color:#2d3436; text-align:center;">
-                            📊 ${habitCalYear}년 ${habitCalMonth + 1}월 현황 요약
-                        </div>
-                        <div class="habit-stats-row">
-                            <div class="habit-stat-badge">
-                                <div class="habit-stat-label">☀️ 정상 등교</div>
-                                <div class="habit-stat-value" style="color:#059669;">${stats.onTimeCount}일</div>
-                            </div>
-                            <div class="habit-stat-badge">
-                                <div class="habit-stat-label">⏰ 지각</div>
-                                <div class="habit-stat-value" style="color:#ef4444;">${stats.lateCount}일</div>
-                            </div>
-                            <div class="habit-stat-badge highlight">
-                                <div class="habit-stat-label">📖 저녁 공부 완료</div>
-                                <div class="habit-stat-value" style="color:#6366f1;">${stats.studyCount}일</div>
-                            </div>
-                        </div>
-                    </div>
-                    ${generateHabitCalendarHtml(habitCalYear, habitCalMonth, true)}
-                </div>
-                ` : ''}
-                ` : `
-                <!-- ================= 탭 2: 학습 관리 & 퀴즈 & 보상 ================= -->
-                <!-- 2-1) 오늘 공부 여부 -->
-                <div class="habit-form-group" style="margin-top:10px;">
+                <!-- 2) 오늘 공부 진행 여부 & 공부 태도 평가 (날짜별 기록) -->
+                <div class="habit-form-group" style="margin-top:14px;">
                     <div class="habit-form-label">
                         <span>📖 ${formatFriendlyDate(selectedHabitDate)} 공부 진행 여부</span>
                         <span style="font-size:12px; color:#94a3b8; font-weight:normal;">(공부한 날 vs 쉼/못한 날)</span>
@@ -4367,7 +4283,7 @@ async function insertStudyLog(subject, content, detail) {
                     </div>
                 </div>
 
-                <!-- 2-A) 공부한 날: 태도 평가 (공부 완료 시 표시) -->
+                <!-- 2-A) 공부한 날: 태도 평가 & 퀘스트 체크 -->
                 ${draftEveningStudy === true ? `
                 <div class="coaching-section" style="background:#f0fdf4; border-color:#bbf7d0;">
                     <div class="coaching-section-title" style="color:#166534;">
@@ -4428,13 +4344,90 @@ async function insertStudyLog(subject, content, detail) {
                 </div>
                 ` : ''}
 
-                <!-- 공부 상태 저장 버튼 바 -->
-                <div class="habit-action-bar" style="margin-top:12px; margin-bottom:18px;">
-                    <button type="button" class="habit-save-btn" onclick="saveHabitRecord()">
-                        💾 오늘 공부 태도 &amp; 퀘스트 저장 💖
+                <!-- 3) 내준 과제 관리 (Assignments) -->
+                <div class="coaching-section">
+                    <div class="coaching-section-title">
+                        <span>📝 내준 과제 (숙제 체크)</span>
+                        <span style="font-size:11px; color:#64748b; font-weight:normal;">완료 시 체크박스 클릭</span>
+                    </div>
+                    <div class="task-list" id="assignment-list">
+                        ${assignmentsHtml}
+                    </div>
+                    <div class="task-input-row">
+                        <input type="text" id="new-assignment-input" class="task-input" placeholder="새 과제 입력 (예: 수학 익힘책 20~24p 풀기)" onkeydown="if(event.key==='Enter') addAssignment()">
+                        <input type="date" id="new-assignment-date" class="habit-date-picker" style="padding:6px; font-size:12px;" title="마감일">
+                        <button type="button" class="task-add-btn" onclick="addAssignment()">과제 추가</button>
+                    </div>
+                </div>
+
+                <!-- 4) 함께 하기로 한 약속 (Commitments) -->
+                <div class="coaching-section">
+                    <div class="coaching-section-title">
+                        <span>🤝 함께 하기로 한 약속</span>
+                        <span style="font-size:11px; color:#64748b; font-weight:normal;">서로 약속한 실천 사항</span>
+                    </div>
+                    <div class="task-list" id="promise-list">
+                        ${promisesHtml}
+                    </div>
+                    <div class="task-input-row">
+                        <input type="text" id="new-promise-input" class="task-input" placeholder="함께할 약속 입력 (예: 자기 전 가방 미리 싸놓기)" onkeydown="if(event.key==='Enter') addPromise()">
+                        <button type="button" class="task-add-btn" onclick="addPromise()">약속 추가</button>
+                    </div>
+                </div>
+
+                <!-- 5) 칭찬 메모 / 응원 한마디 -->
+                <div class="habit-form-group" style="margin-top:16px;">
+                    <div class="habit-form-label">
+                        <span>💌 아람이에게 전할 응원 한마디 / 코칭 피드백</span>
+                    </div>
+                    <input type="text" id="habit-memo-input" class="habit-memo-input" placeholder="예: 약속한 과제를 스스로 먼저 끝낸 아람이 최고야! 💕" value="${escapeHtml(draftMemo)}" oninput="draftMemo = this.value" maxlength="80">
+                </div>
+
+                <!-- 저장 및 삭제 액션 바 -->
+                <div class="habit-action-bar">
+                    <button type="button" id="habit-save-btn" class="habit-save-btn" onclick="saveHabitRecord()">
+                        💾 ${hasRecord ? '출결·공부태도 기록 수정하기' : '출결·공부태도 기록 저장하기'} 💖
+                    </button>
+                    ${hasRecord ? `<button type="button" class="habit-delete-btn" onclick="deleteHabitRecord()" title="기록 삭제">🗑️ 삭제</button>` : ''}
+                </div>
+
+                <!-- 주간 달력 스트립 (기본 1주일 단위) -->
+                ${generateHabitWeekStripHtml(true)}
+
+                <!-- 필요할 때만 월간 달력 전체보기 토글 버튼 -->
+                <div style="text-align:center; margin-top:16px;">
+                    <button type="button" class="habit-toggle-month-btn" onclick="toggleHabitMonthCalendar()">
+                        ${isHabitMonthExpanded ? '▲ 월간 달력 접기' : '📅 월간 달력 전체보기 ▾'}
                     </button>
                 </div>
 
+                <!-- 월간 달력 (펼쳤을 때만 표시) -->
+                ${isHabitMonthExpanded ? `
+                <div id="habit-dad-month-section" style="margin-top:14px;">
+                    <div style="margin-top:10px; padding-top:14px; border-top: 1px dashed #ffd1dc;">
+                        <div style="font-family:'Jua', sans-serif; font-size:15px; color:#2d3436; text-align:center;">
+                            📊 ${habitCalYear}년 ${habitCalMonth + 1}월 현황 요약
+                        </div>
+                        <div class="habit-stats-row">
+                            <div class="habit-stat-badge">
+                                <div class="habit-stat-label">☀️ 정상 등교</div>
+                                <div class="habit-stat-value" style="color:#059669;">${stats.onTimeCount}일</div>
+                            </div>
+                            <div class="habit-stat-badge">
+                                <div class="habit-stat-label">⏰ 지각</div>
+                                <div class="habit-stat-value" style="color:#ef4444;">${stats.lateCount}일</div>
+                            </div>
+                            <div class="habit-stat-badge highlight">
+                                <div class="habit-stat-label">📖 저녁 공부 완료</div>
+                                <div class="habit-stat-value" style="color:#6366f1;">${stats.studyCount}일</div>
+                            </div>
+                        </div>
+                    </div>
+                    ${generateHabitCalendarHtml(habitCalYear, habitCalMonth, true)}
+                </div>
+                ` : ''}
+                ` : `
+                <!-- ================= 탭 2: 퀴즈 리포트 & 보상 관리 ================= -->
                 <!-- 📊 아람이 퀴즈 풀이 & 오답 리포트 (아빠 화면) -->
                 ${generateQuizReportHtml()}
 
