@@ -948,8 +948,6 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
 
                     hasReviewSynced = true;
                     if (changed && currentMainTab === 'exam' && examSubMode === 'practice' && !isExamAnswerSubmitted && selectedExamOption === null) {
-                        examQuizQueue = buildExamQueue(currentExamSubject);
-                        currentExamIndex = 0;
                         currentExamDisplay = null;
                     }
                     if (changed && (currentMainTab === 'review' || currentMainTab === 'exam')) {
@@ -1187,7 +1185,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         // ===================================================
-        // 📚 기말고사 대비 퀴즈 (과목 골고루 섞기 + 찍기 방지 4종)
+        // 📚 기말고사 대비 퀴즈 (전 과목 통합 AI 정오답 자동 밸런싱 + 찍기 방지 4종)
         // ===================================================
         const EXAM_MIN_READ_SEC = 5;          // ① 문제 읽기 최소 대기 시간 (초)
         const EXAM_MIN_WRONG_REVIEW_SEC = 5;  // ② 오답 해설 강제 확인 시간 (초)
@@ -1227,44 +1225,398 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             return interleaved;
         }
 
-        function buildExamQueue(subject) {
-            if (typeof EXAM_QUIZ_POOL === 'undefined' || !Array.isArray(EXAM_QUIZ_POOL)) return [];
-            const filtered = (subject && subject !== '전체')
-                ? EXAM_QUIZ_POOL.filter(q => q.subject === subject)
-                : [...EXAM_QUIZ_POOL];
-
-            // ① 아직 안 풀어본 문제 → ② 복습 필요 오답 → ③ 이미 정복한 문제 순으로 우선 출제!
+        /**
+         * 🤖 전 과목 실시간 학습 현황·정오답·진도 기반 AI 자동 밸런싱 지표 계산
+         */
+        function getExamAdaptiveMetrics() {
+            const pool = (typeof EXAM_QUIZ_POOL !== 'undefined' && Array.isArray(EXAM_QUIZ_POOL)) ? EXAM_QUIZ_POOL : [];
             const records = (typeof UniversalReviewManager !== 'undefined')
                 ? UniversalReviewManager.loadRecords(userNickname || '아람')
                 : {};
-            const unseen = [];
-            const needsReview = [];
-            const mastered = [];
 
-            filtered.forEach(q => {
+            const subjectMap = {};
+            const unitMap = {};
+
+            pool.forEach(q => {
+                if (!subjectMap[q.subject]) {
+                    subjectMap[q.subject] = {
+                        subject: q.subject,
+                        total: 0,
+                        attempted: 0,
+                        unseenCount: 0,
+                        needReviewCount: 0,
+                        conqueredCount: 0,
+                        correctAttempts: 0,
+                        wrongAttempts: 0,
+                        unseenList: [],
+                        needsReviewList: [],
+                        masteredList: []
+                    };
+                }
+                const sm = subjectMap[q.subject];
+                sm.total++;
+
+                const uKey = `${q.subject}|||${q.unit}`;
+                if (!unitMap[uKey]) {
+                    unitMap[uKey] = {
+                        subject: q.subject,
+                        unit: q.unit,
+                        total: 0,
+                        attempted: 0,
+                        correctAttempts: 0,
+                        wrongAttempts: 0,
+                        needReviewCount: 0
+                    };
+                }
+                const um = unitMap[uKey];
+                um.total++;
+
                 const rec = records[q.id];
-                if (!rec || ((rec.correctCount || 0) + (rec.wrongCount || 0) === 0)) {
-                    unseen.push(q);
-                } else if ((rec.wrongCount || 0) > 0 && (!rec.isCorrect || (rec.streak || 0) < 2)) {
-                    needsReview.push(q);
+                const totalTries = rec ? ((rec.correctCount || 0) + (rec.wrongCount || 0)) : 0;
+
+                if (!rec || totalTries === 0) {
+                    sm.unseenCount++;
+                    sm.unseenList.push(q);
                 } else {
-                    mastered.push(q);
+                    sm.attempted++;
+                    um.attempted++;
+                    sm.correctAttempts += (rec.correctCount || 0);
+                    sm.wrongAttempts += (rec.wrongCount || 0);
+                    um.correctAttempts += (rec.correctCount || 0);
+                    um.wrongAttempts += (rec.wrongCount || 0);
+
+                    const needsReview = (rec.wrongCount || 0) > 0 && (!rec.isCorrect || (rec.streak || 0) < 2);
+                    if (needsReview) {
+                        sm.needReviewCount++;
+                        um.needReviewCount++;
+                        sm.needsReviewList.push({ quiz: q, rec });
+                    } else {
+                        if (rec.isCorrect) sm.conqueredCount++;
+                        sm.masteredList.push({ quiz: q, rec });
+                    }
                 }
             });
 
-            if (subject && subject !== '전체') {
-                return [
-                    ...shuffleArrayCopy(unseen),
-                    ...shuffleArrayCopy(needsReview),
-                    ...shuffleArrayCopy(mastered)
-                ];
+            const subjects = Object.values(subjectMap);
+            const avgProgress = subjects.length > 0
+                ? subjects.reduce((sum, s) => sum + (s.total > 0 ? s.attempted / s.total : 0), 0) / subjects.length
+                : 0;
+
+            const recentWindow = examRecentSubjects.slice(-8);
+            const lastSubject = examRecentSubjects.length > 0 ? examRecentSubjects[examRecentSubjects.length - 1] : null;
+            const prev2Subject = examRecentSubjects.length > 1 ? examRecentSubjects[examRecentSubjects.length - 2] : null;
+
+            subjects.forEach(s => {
+                const tries = s.correctAttempts + s.wrongAttempts;
+                s.progressRate = s.total > 0 ? (s.attempted / s.total) : 0;
+                s.progressPct = Math.round(s.progressRate * 100);
+                s.accuracy = tries > 0 ? Math.round((s.correctAttempts / tries) * 100) : null;
+                s.recentCount = recentWindow.filter(x => x === s.subject).length;
+
+                // 1) 진도 균형 점수: 아직 덜 푼 과목 & 평균 진도보다 뒤처진 과목에 큰 가중치
+                const progressGap = Math.max(0, avgProgress - s.progressRate);
+                const progressScore = (1 - s.progressRate) * 45 + progressGap * 48;
+
+                // 2) 약점(정답률) 보강 점수: 정답률이 낮을수록 높은 가중치 (미풀이 과목도 기본 점수 부여)
+                const accuracyScore = (s.accuracy !== null)
+                    ? ((100 - s.accuracy) / 100) * 50
+                    : 24;
+
+                // 3) 미해결 오답 비율 점수
+                const wrongRatioScore = (s.needReviewCount / Math.max(1, s.total)) * 38;
+
+                s.baseNeedScore = progressScore + accuracyScore + wrongRatioScore;
+
+                // 4) 연속 출제 및 단기 쏠림 방지 페널티 + 오래 안 나온 과목 감각 유지 보너스
+                let recencyPenalty = s.recentCount * 14;
+                if (lastSubject === s.subject) recencyPenalty += 58;
+                else if (prev2Subject === s.subject) recencyPenalty += 18;
+                const neglectBonus = (recentWindow.length >= 6 && s.recentCount === 0) ? 18 : 0;
+
+                s.selectionScore = s.baseNeedScore - recencyPenalty + neglectBonus;
+
+                // 과목별 집중 이유 라벨 결정
+                if (s.needReviewCount >= 2 && s.accuracy !== null && s.accuracy < 70) {
+                    s.focusTag = '약점 집중';
+                    s.focusLevel = 'weak';
+                } else if (progressGap >= 0.12 || (s.attempted === 0 && avgProgress > 0.05)) {
+                    s.focusTag = '진도 보충';
+                    s.focusLevel = 'behind';
+                } else if (s.accuracy !== null && s.accuracy < 75) {
+                    s.focusTag = '정답률 보강';
+                    s.focusLevel = 'weak';
+                } else if (s.accuracy !== null && s.accuracy >= 85 && s.progressRate >= avgProgress) {
+                    s.focusTag = '안정';
+                    s.focusLevel = 'good';
+                } else {
+                    s.focusTag = '균형 학습';
+                    s.focusLevel = 'normal';
+                }
+            });
+
+            // 가장 보강이 필요한 대표 과목(baseNeedScore 기준)
+            const sortedByNeed = [...subjects].sort((a, b) => b.baseNeedScore - a.baseNeedScore);
+            const focusSubject = sortedByNeed.length > 0 ? sortedByNeed[0] : null;
+
+            return {
+                subjects,
+                subjectMap,
+                unitMap,
+                avgProgress,
+                focusSubject
+            };
+        }
+
+        function scoreExamUnitNeed(unitMap, subject, unit) {
+            const um = unitMap[`${subject}|||${unit}`];
+            if (!um) return 0;
+            const tries = um.correctAttempts + um.wrongAttempts;
+            const progress = um.total > 0 ? um.attempted / um.total : 0;
+            const accPenalty = tries > 0 ? ((1 - um.correctAttempts / tries) * 40) : 15;
+            const wrongBoost = um.needReviewCount * 12;
+            const unseenBoost = (1 - progress) * 25;
+            return accPenalty + wrongBoost + unseenBoost;
+        }
+
+        function pickQuizWithinSubject(subjMetric, unitMap, excludeSet) {
+            const filterNotRecent = (arr, getQuiz) => arr.filter(x => !excludeSet.has(getQuiz(x).id));
+
+            const availNeeds = filterNotRecent(subjMetric.needsReviewList, x => x.quiz);
+            const availUnseen = filterNotRecent(subjMetric.unseenList, q => q);
+            const availMastered = filterNotRecent(subjMetric.masteredList, x => x.quiz);
+
+            const needsPool = availNeeds.length > 0 ? availNeeds : subjMetric.needsReviewList;
+            const unseenPool = availUnseen.length > 0 ? availUnseen : subjMetric.unseenList;
+            const masteredPool = availMastered.length > 0 ? availMastered : subjMetric.masteredList;
+
+            // 오답 복습 출제 여부 결정: 미해결 오답(마지막 시도 오답)이 있으면 약 45~60% 비중으로 새 문제와 번갈아 섞어 출제
+            const urgentWrongs = needsPool.filter(x => !x.rec.isCorrect);
+            const shouldPickReview = needsPool.length > 0 && (
+                unseenPool.length === 0 ||
+                (urgentWrongs.length >= 2 && Math.random() < 0.6) ||
+                (urgentWrongs.length >= 1 && Math.random() < 0.42) ||
+                (needsPool.length >= 3 && Math.random() < 0.35)
+            );
+
+            if (shouldPickReview) {
+                const ranked = [...needsPool].sort((a, b) => {
+                    const aUrgent = !a.rec.isCorrect ? 1 : 0;
+                    const bUrgent = !b.rec.isCorrect ? 1 : 0;
+                    if (bUrgent !== aUrgent) return bUrgent - aUrgent;
+                    if ((b.rec.wrongCount || 0) !== (a.rec.wrongCount || 0)) {
+                        return (b.rec.wrongCount || 0) - (a.rec.wrongCount || 0);
+                    }
+                    return new Date(a.rec.lastAttemptAt || 0) - new Date(b.rec.lastAttemptAt || 0);
+                });
+                const topSlice = ranked.slice(0, Math.min(3, ranked.length));
+                const picked = topSlice[Math.floor(Math.random() * topSlice.length)];
+                return {
+                    quiz: picked.quiz,
+                    isShuffleOptions: true,
+                    reason: `${subjMetric.subject} 취약 오답 집중 복습`
+                };
             }
-            // 전체 모드에서는 각 우선순위 그룹 내부도 과목별로 골고루 번갈아 출제!
-            return [
-                ...interleaveBySubject(unseen),
-                ...interleaveBySubject(needsReview),
-                ...interleaveBySubject(mastered)
-            ];
+
+            if (unseenPool.length > 0) {
+                // 안 풀어본 문제 중에서도 취약 단원/진도 부족 단원을 우선 선택
+                const rankedUnseen = [...unseenPool]
+                    .map(q => ({ q, score: scoreExamUnitNeed(unitMap, q.subject, q.unit) + Math.random() * 10 }))
+                    .sort((a, b) => b.score - a.score);
+                const topSlice = rankedUnseen.slice(0, Math.min(4, rankedUnseen.length));
+                const picked = topSlice[Math.floor(Math.random() * topSlice.length)].q;
+                const reasonLabel = subjMetric.focusTag === '진도 보충'
+                    ? `${subjMetric.subject} 진도 균형 맞추기`
+                    : (subjMetric.focusTag === '약점 집중' || subjMetric.focusTag === '정답률 보강'
+                        ? `${subjMetric.subject} 약점 과목 보강`
+                        : `${subjMetric.subject} 새 문제 도전`);
+                return {
+                    quiz: picked,
+                    isShuffleOptions: false,
+                    reason: reasonLabel
+                };
+            }
+
+            if (masteredPool.length > 0) {
+                // 이미 정복한 문제만 남았으면 가장 오래 전에 푼 문제 우선 (망각 방지)
+                const rankedMastered = [...masteredPool].sort((a, b) => {
+                    if ((a.rec.streak || 0) !== (b.rec.streak || 0)) {
+                        return (a.rec.streak || 0) - (b.rec.streak || 0);
+                    }
+                    return new Date(a.rec.lastAttemptAt || 0) - new Date(b.rec.lastAttemptAt || 0);
+                });
+                const topSlice = rankedMastered.slice(0, Math.min(4, rankedMastered.length));
+                const picked = topSlice[Math.floor(Math.random() * topSlice.length)];
+                return {
+                    quiz: picked.quiz,
+                    isShuffleOptions: true,
+                    reason: `${subjMetric.subject} 기억 유지 복습`
+                };
+            }
+
+            return null;
+        }
+
+        /**
+         * 🤖 실시간 정오답·진도·최근 이력을 반영해 최적의 다음 1문제 동적 선정
+         */
+        function pickNextAdaptiveExamQuiz() {
+            const metrics = getExamAdaptiveMetrics();
+            if (!metrics.subjects.length) return null;
+
+            const excludeSet = new Set(examRecentQuestionIds.slice(-12));
+
+            // 선택 점수 + 소량 지터로 과목 우선순위 정렬
+            const rankedSubjects = [...metrics.subjects]
+                .map(s => ({ s, score: s.selectionScore + Math.random() * 7 }))
+                .sort((a, b) => b.score - a.score);
+
+            for (let i = 0; i < rankedSubjects.length; i++) {
+                const picked = pickQuizWithinSubject(rankedSubjects[i].s, metrics.unitMap, excludeSet);
+                if (picked && picked.quiz) {
+                    return {
+                        ...picked,
+                        metrics
+                    };
+                }
+            }
+            return null;
+        }
+
+        function recordExamAskedHistory(quiz) {
+            if (!quiz) return;
+            if (quiz.subject) {
+                examRecentSubjects.push(quiz.subject);
+                if (examRecentSubjects.length > 12) {
+                    examRecentSubjects = examRecentSubjects.slice(-12);
+                }
+            }
+            if (quiz.id) {
+                examRecentQuestionIds.push(quiz.id);
+                if (examRecentQuestionIds.length > 18) {
+                    examRecentQuestionIds = examRecentQuestionIds.slice(-18);
+                }
+            }
+        }
+
+        /**
+         * ⏱️ 모의고사 전 과목 통합 AI 자동 배분 계획 계산
+         */
+        function computeAdaptiveMockAllocation(totalCount) {
+            const metrics = getExamAdaptiveMetrics();
+            const subjects = metrics.subjects;
+            if (!subjects.length) return { plan: [], metrics };
+
+            const targetTotal = Math.min(totalCount, subjects.reduce((acc, s) => acc + s.total, 0));
+            const basePerSubject = Math.max(1, Math.floor(targetTotal / subjects.length) - 1);
+
+            const alloc = {};
+            let assigned = 0;
+            subjects.forEach(s => {
+                const cnt = Math.min(s.total, basePerSubject);
+                alloc[s.subject] = cnt;
+                assigned += cnt;
+            });
+
+            // 남은 문항은 정오답·진도 필요도(baseNeedScore)가 높은 과목에 우선 가중 배분!
+            let remaining = targetTotal - assigned;
+            const needOrder = [...subjects].sort((a, b) => b.baseNeedScore - a.baseNeedScore);
+            let safety = 0;
+            while (remaining > 0 && safety < 200) {
+                safety++;
+                let addedInRound = false;
+                for (let i = 0; i < needOrder.length && remaining > 0; i++) {
+                    const s = needOrder[i];
+                    if (alloc[s.subject] < s.total) {
+                        alloc[s.subject]++;
+                        remaining--;
+                        addedInRound = true;
+                        // 1~2순위 취약/부족 과목은 한 번 더 우선 기회
+                        if (i === 0 && remaining > 0 && alloc[s.subject] < s.total && s.baseNeedScore >= (needOrder[needOrder.length - 1].baseNeedScore + 15)) {
+                            alloc[s.subject]++;
+                            remaining--;
+                        }
+                    }
+                }
+                if (!addedInRound) break;
+            }
+
+            const plan = subjects.map(s => ({
+                subject: s.subject,
+                count: alloc[s.subject] || 0,
+                focusTag: s.focusTag,
+                focusLevel: s.focusLevel,
+                accuracy: s.accuracy,
+                progressPct: s.progressPct
+            }));
+            return { plan, metrics };
+        }
+
+        function buildAdaptiveMockQuestions(totalCount) {
+            const { plan, metrics } = computeAdaptiveMockAllocation(totalCount);
+            const selected = [];
+
+            plan.forEach(item => {
+                const sm = metrics.subjectMap[item.subject];
+                if (!sm || item.count <= 0) return;
+
+                const pickedForSubj = [];
+                const usedIds = new Set();
+
+                // 1) 복습 필요 오답 최대 40% 반영 (취약점 실전 점검)
+                const maxWrongQuota = Math.min(sm.needsReviewList.length, Math.max(1, Math.round(item.count * 0.4)));
+                const sortedWrongs = [...sm.needsReviewList].sort((a, b) => {
+                    const aU = !a.rec.isCorrect ? 1 : 0;
+                    const bU = !b.rec.isCorrect ? 1 : 0;
+                    if (bU !== aU) return bU - aU;
+                    return (b.rec.wrongCount || 0) - (a.rec.wrongCount || 0);
+                });
+                for (let i = 0; i < sortedWrongs.length && pickedForSubj.length < maxWrongQuota && pickedForSubj.length < item.count; i++) {
+                    const q = sortedWrongs[i].quiz;
+                    if (!usedIds.has(q.id)) {
+                        usedIds.add(q.id);
+                        pickedForSubj.push(q);
+                    }
+                }
+
+                // 2) 안 풀어본 새 문제 우선 채우기 (취약 단원 우선)
+                const rankedUnseen = [...sm.unseenList]
+                    .map(q => ({ q, score: scoreExamUnitNeed(metrics.unitMap, q.subject, q.unit) + Math.random() * 8 }))
+                    .sort((a, b) => b.score - a.score);
+                for (let i = 0; i < rankedUnseen.length && pickedForSubj.length < item.count; i++) {
+                    const q = rankedUnseen[i].q;
+                    if (!usedIds.has(q.id)) {
+                        usedIds.add(q.id);
+                        pickedForSubj.push(q);
+                    }
+                }
+
+                // 3) 그래도 부족하면 남은 오답 → 오래된 정복 문제 순으로 채움
+                for (let i = 0; i < sortedWrongs.length && pickedForSubj.length < item.count; i++) {
+                    const q = sortedWrongs[i].quiz;
+                    if (!usedIds.has(q.id)) {
+                        usedIds.add(q.id);
+                        pickedForSubj.push(q);
+                    }
+                }
+                const oldestMastered = [...sm.masteredList].sort((a, b) => new Date(a.rec.lastAttemptAt || 0) - new Date(b.rec.lastAttemptAt || 0));
+                for (let i = 0; i < oldestMastered.length && pickedForSubj.length < item.count; i++) {
+                    const q = oldestMastered[i].quiz;
+                    if (!usedIds.has(q.id)) {
+                        usedIds.add(q.id);
+                        pickedForSubj.push(q);
+                    }
+                }
+
+                selected.push(...pickedForSubj);
+            });
+
+            return interleaveBySubject(selected);
+        }
+
+        function buildExamQueue() {
+            return buildAdaptiveMockQuestions(
+                (typeof EXAM_QUIZ_POOL !== 'undefined' && Array.isArray(EXAM_QUIZ_POOL)) ? EXAM_QUIZ_POOL.length : 0
+            );
         }
 
         function renderExamMath(container) {
@@ -1282,26 +1634,18 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             } catch (e) {}
         }
 
-        function getExamQuestions() {
-            if (!Array.isArray(examQuizQueue) || examQuizQueue.length === 0 || examQueueSubject !== currentExamSubject) {
-                examQuizQueue = buildExamQueue(currentExamSubject);
-                examQueueSubject = currentExamSubject;
-                currentExamIndex = 0;
-            }
-            return examQuizQueue;
-        }
-
-        function createExamDisplayItem(quiz, isRetry) {
+        function createExamDisplayItem(quiz, isRetry, adaptiveReason = '', forceShuffle = false) {
             if (!quiz) return null;
-            if (!isRetry) {
+            if (!isRetry && !forceShuffle) {
                 return {
                     quiz,
                     options: [...quiz.options],
                     answer: quiz.answer,
-                    isRetry: false
+                    isRetry: false,
+                    adaptiveReason
                 };
             }
-            // 오답 재출제 시 보기 순서를 섞어 번호 암기 찍기 방지
+            // 오답 재출제·복습 시 보기 순서를 섞어 번호 암기 찍기 방지
             const indexed = quiz.options.map((text, idx) => ({ text, isCorrect: idx === quiz.answer }));
             const shuffled = shuffleArrayCopy(indexed);
             const newAnswer = shuffled.findIndex(item => item.isCorrect);
@@ -1309,22 +1653,25 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 quiz,
                 options: shuffled.map(item => item.text),
                 answer: newAnswer >= 0 ? newAnswer : 0,
-                isRetry: true
+                isRetry: !!isRetry,
+                adaptiveReason
             };
         }
 
         function ensureCurrentExamDisplay() {
-            const questions = getExamQuestions();
-            if (!questions.length) {
+            if (typeof EXAM_QUIZ_POOL === 'undefined' || !Array.isArray(EXAM_QUIZ_POOL) || EXAM_QUIZ_POOL.length === 0) {
                 currentExamDisplay = null;
                 return null;
             }
-            if (currentExamIndex >= questions.length) {
-                examQuizQueue = buildExamQueue(currentExamSubject);
-                currentExamIndex = 0;
-            }
             if (!currentExamDisplay) {
-                currentExamDisplay = createExamDisplayItem(examQuizQueue[currentExamIndex], false);
+                const picked = pickNextAdaptiveExamQuiz();
+                if (!picked || !picked.quiz) {
+                    currentExamDisplay = null;
+                    return null;
+                }
+                recordExamAskedHistory(picked.quiz);
+                examSessionSolvedCount++;
+                currentExamDisplay = createExamDisplayItem(picked.quiz, false, picked.reason, picked.isShuffleOptions);
                 examQuestionShownAt = Date.now();
                 examLastElapsedSec = 0;
                 examLastSuspectGuess = false;
@@ -1558,9 +1905,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 stopExamTimer();
             } else if (mode === 'practice') {
                 examWrongDrillQueue = [];
-                examQuizQueue = buildExamQueue(currentExamSubject);
-                examQueueSubject = currentExamSubject;
-                currentExamIndex = 0;
+                currentExamSubject = '전체';
                 currentExamDisplay = null;
                 selectedExamOption = null;
                 isExamAnswerSubmitted = false;
@@ -1570,13 +1915,13 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         // ===================================================
-        // ⏱️ 기말고사 실전 모의고사 모드 (20문제 연속 풀이 → 채점)
+        // ⏱️ 기말고사 실전 모의고사 모드 (전 과목 통합 AI 맞춤 20문제 연속 풀이 → 채점)
         // ===================================================
         const MOCK_EXAM_QUESTION_COUNT = 20;
         const MOCK_EXAM_DURATION_SEC = 15 * 60; // 15분
 
-        function setMockSubject(subj) {
-            mockExamState.subject = subj;
+        function setMockSubject() {
+            mockExamState.subject = '전체';
             renderCard();
         }
 
@@ -1590,18 +1935,17 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         function startMockExam() {
-            const subj = mockExamState.subject || '전체';
-            const orderedPool = buildExamQueue(subj);
-            if (!orderedPool.length) {
+            const totalPoolLen = (typeof EXAM_QUIZ_POOL !== 'undefined' && Array.isArray(EXAM_QUIZ_POOL)) ? EXAM_QUIZ_POOL.length : 0;
+            if (totalPoolLen === 0) {
                 alert('출제할 기말고사 문제가 아직 없습니다.');
                 return;
             }
-            const count = Math.min(MOCK_EXAM_QUESTION_COUNT, orderedPool.length);
-            const selected = orderedPool.slice(0, count);
+            const count = Math.min(MOCK_EXAM_QUESTION_COUNT, totalPoolLen);
+            const selected = buildAdaptiveMockQuestions(count);
             const now = Date.now();
             mockExamState = {
                 phase: 'running',
-                subject: subj,
+                subject: '전체',
                 items: selected.map(q => {
                     const disp = createExamDisplayItem(q, true); // 매번 보기 순서 셔플!
                     return {
@@ -1820,41 +2164,40 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         function renderMockExamBlock(container, scheduleBannerHtml, submodeTabsHtml) {
             const piggyHtml = buildExamPiggyBankStripHtml();
 
-            // 1) 시작 전 설정 화면
+            // 1) 시작 전 설정 화면 (과목 선택 없이 전 과목 통합 AI 자동 밸런싱)
             if (mockExamState.phase === 'setup') {
                 stopExamTimer();
-                const subjectCounts = {};
-                EXAM_QUIZ_POOL.forEach(q => {
-                    subjectCounts[q.subject] = (subjectCounts[q.subject] || 0) + 1;
-                });
-                const subjects = Object.keys(subjectCounts);
-                const selectedSubj = mockExamState.subject || '전체';
-                const maxQ = selectedSubj === '전체'
-                    ? Math.min(MOCK_EXAM_QUESTION_COUNT, EXAM_QUIZ_POOL.length)
-                    : Math.min(MOCK_EXAM_QUESTION_COUNT, subjectCounts[selectedSubj] || 0);
+                const totalPoolLen = (typeof EXAM_QUIZ_POOL !== 'undefined' && Array.isArray(EXAM_QUIZ_POOL)) ? EXAM_QUIZ_POOL.length : 0;
+                const maxQ = Math.min(MOCK_EXAM_QUESTION_COUNT, totalPoolLen);
+                const { plan, metrics } = computeAdaptiveMockAllocation(maxQ);
 
-                const subjBtns = [
-                    `<button type="button" class="exam-filter-btn ${selectedSubj === '전체' ? 'active' : ''}" onclick="setMockSubject('전체')">🎲 전 과목 골고루</button>`,
-                    ...subjects.map(s => `<button type="button" class="exam-filter-btn ${selectedSubj === s ? 'active' : ''}" onclick="setMockSubject('${s}')">${escapeHtml(s)} 집중</button>`)
-                ].join('');
+                const allocChipsHtml = plan.map(p => {
+                    const cls = (p.focusLevel === 'weak' || p.focusLevel === 'behind') ? 'focus' : (p.focusLevel === 'good' ? 'good' : '');
+                    const accTxt = p.accuracy !== null ? ` · ${p.accuracy}%` : '';
+                    return `<span class="exam-adaptive-chip ${cls}"><strong>${escapeHtml(p.subject)}</strong> ${p.count}문제<small>${accTxt}</small></span>`;
+                }).join('');
+
+                const focusTipHtml = (metrics.focusSubject && metrics.focusSubject.focusLevel !== 'good')
+                    ? `지금은 <strong>${escapeHtml(metrics.focusSubject.subject)}</strong>(${escapeHtml(metrics.focusSubject.focusTag)}) 비중을 자동으로 높여 균형을 맞춰요!`
+                    : `전 과목 진도와 정답률을 보고 균형 있게 20문제를 자동 구성해요!`;
 
                 container.innerHTML = `
                     <section class="exam-quiz-card">
                         <div class="exam-heading">📚 기말고사 대비</div>
-                        <p class="exam-subtitle">실제 시험처럼 20문제 연속 풀이 &amp; 성적표 채점</p>
+                        <p class="exam-subtitle">전 과목 통합 AI 맞춤 모의고사 &amp; 성적표 채점</p>
                         ${piggyHtml}
                         ${scheduleBannerHtml}
                         ${submodeTabsHtml}
 
                         <div class="mock-intro-box">
-                            <div class="mock-intro-title">⏱️ 기말고사 실전 모의고사 (${maxQ}문제 · 15분)</div>
+                            <div class="mock-intro-title">⏱️ AI 통합 실전 모의고사 (${maxQ}문제 · 15분)</div>
                             <p class="mock-intro-desc">
-                                중간에 정답을 보지 않고 <strong>${maxQ}문제</strong>를 끝까지 풀어낸 뒤 점수를 채점해요!<br>
-                                안 풀어본 문제가 우선 출제되며, 보기 순서도 매번 섞여 실전 감각을 키워줘요.<br>
+                                과목을 따로 고르지 않아도 AI가 정오답·진도를 분석해 <strong>전 과목을 균형 있게</strong> 출제해요!<br>
+                                ${focusTipHtml}<br>
                                 처음 맞힌 정답은 <strong>문제당 +50원</strong>이 저금통에 자동 적립돼요 🪙
                             </p>
-                            <div class="exam-filters" style="margin-bottom:14px;">${subjBtns}</div>
-                            <button type="button" class="mock-start-btn" onclick="startMockExam()">🚀 실전 모의고사 시작하기!</button>
+                            <div class="exam-adaptive-chips" style="justify-content:center; margin-bottom:14px;">${allocChipsHtml}</div>
+                            <button type="button" class="mock-start-btn" onclick="startMockExam()">🚀 AI 통합 모의고사 시작하기!</button>
                         </div>
                     </section>
                 `;
@@ -1891,7 +2234,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 container.innerHTML = `
                     <section class="exam-quiz-card">
                         <div class="exam-heading">⏱️ 실전 모의고사 진행 중</div>
-                        <p class="exam-subtitle">${mockExamState.subject === '전체' ? '전 과목 골고루' : escapeHtml(mockExamState.subject)} · 실전 100% 선택형</p>
+                        <p class="exam-subtitle">전 과목 통합 AI 맞춤 · 실전 100% 선택형</p>
                         ${submodeTabsHtml}
 
                         <div class="mock-topbar">
@@ -1965,7 +2308,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             container.innerHTML = `
                 <section class="exam-quiz-card">
                     <div class="exam-heading">📊 실전 모의고사 성적표</div>
-                    <p class="exam-subtitle">${mockExamState.subject === '전체' ? '전 과목 골고루' : escapeHtml(mockExamState.subject)} · 소요 시간 ${timeLabel}</p>
+                    <p class="exam-subtitle">전 과목 통합 AI 맞춤 · 소요 시간 ${timeLabel}</p>
                     ${piggyHtml}
                     ${submodeTabsHtml}
 
@@ -2221,7 +2564,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                                 분석 화면에서 남은 약점을 확인하거나 새 문제에 도전해 봐요.
                             </p>
                             <button type="button" class="exam-check-btn" style="margin-top:0;" onclick="setExamSubMode('analysis')">📊 취약점 분석 다시 보기</button>
-                            <button type="button" class="exam-next-btn" style="margin-top:8px;" onclick="setExamSubMode('practice')">📝 골고루 실전 문제 계속 풀기</button>
+                            <button type="button" class="exam-next-btn" style="margin-top:8px;" onclick="setExamSubMode('practice')">🤖 AI 통합 실전 풀기 계속하기</button>
                         </div>
                     </section>
                 `;
@@ -2229,15 +2572,15 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             }
 
             const isWrongDrill = (examSubMode === 'wrong_drill');
-            const questions = isWrongDrill ? examWrongDrillQueue : getExamQuestions();
             const display = isWrongDrill ? currentExamDisplay : ensureCurrentExamDisplay();
             if (!display) {
                 stopExamTimer();
-                container.innerHTML = `<section class="exam-quiz-card"><div class="exam-heading">📚 기말고사 대비</div><p class="exam-subtitle">중2 2학기 기말고사 선택형 대비</p>${scheduleBannerHtml}${submodeTabsHtml}<div style="text-align:center; padding:30px 10px; color:#64748b; font-size:15px; font-weight:bold;">아직 등록된 문제가 없습니다.</div><p class="exam-note">※ 기말고사 퀴즈는 일반상식 퀴즈의 50원 적립과 별도로 기록됩니다.</p></section>`;
+                container.innerHTML = `<section class="exam-quiz-card"><div class="exam-heading">📚 기말고사 대비</div><p class="exam-subtitle">중2 2학기 전 과목 통합 · AI 맞춤 출제</p>${scheduleBannerHtml}${submodeTabsHtml}<div style="text-align:center; padding:30px 10px; color:#64748b; font-size:15px; font-weight:bold;">아직 등록된 문제가 없습니다.</div><p class="exam-note">※ 기말고사 퀴즈는 일반상식 퀴즈의 50원 적립과 별도로 기록됩니다.</p></section>`;
                 return;
             }
 
             const quiz = display.quiz;
+            const adaptiveMetrics = isWrongDrill ? null : getExamAdaptiveMetrics();
             const now = Date.now();
             const elapsedSec = isExamAnswerSubmitted
                 ? examLastElapsedSec
@@ -2246,7 +2589,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             const reviewRem = Math.max(0, Math.ceil((examNextUnlockAt - now) / 1000));
             const cooldownRem = Math.max(0, Math.ceil((examCooldownUntil - now) / 1000));
 
-            // 과목별 버튼 생성 (실전 풀기 모드에서만 표시)
+            // 상단 영역: 오답 복습 헤더 OR 전 과목 통합 AI 자동 밸런싱 현황 박스 (과목 선택 버튼 제거)
             let topControlsHtml = '';
             if (isWrongDrill) {
                 topControlsHtml = `
@@ -2256,16 +2599,35 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     </div>
                 `;
             } else {
-                const subjectCounts = {};
-                EXAM_QUIZ_POOL.forEach(q => {
-                    subjectCounts[q.subject] = (subjectCounts[q.subject] || 0) + 1;
-                });
-                const subjectNames = Object.keys(subjectCounts);
-                const filtersHtml = [
-                    `<button type="button" class="exam-filter-btn ${currentExamSubject === '전체' ? 'active' : ''}" onclick="setExamSubject('전체')">🎲 골고루 (${EXAM_QUIZ_POOL.length})</button>`,
-                    ...subjectNames.map(subj => `<button type="button" class="exam-filter-btn ${currentExamSubject === subj ? 'active' : ''}" onclick="setExamSubject('${subj}')">${escapeHtml(subj)} (${subjectCounts[subj]})</button>`)
-                ].join('');
-                topControlsHtml = `<div class="exam-filters">${filtersHtml}</div>`;
+                const focusSubj = adaptiveMetrics && adaptiveMetrics.focusSubject;
+                const focusBadgeHtml = focusSubj
+                    ? `<span class="exam-adaptive-focus-pill">🎯 집중: ${escapeHtml(focusSubj.subject)} (${escapeHtml(focusSubj.focusTag)})</span>`
+                    : `<span class="exam-adaptive-focus-pill">✨ 전 과목 균형</span>`;
+
+                const subjChipsHtml = (adaptiveMetrics ? adaptiveMetrics.subjects : []).map(s => {
+                    const isCurrent = (s.subject === quiz.subject);
+                    let cls = 'exam-adaptive-chip';
+                    if (isCurrent) cls += ' current';
+                    else if (s.focusLevel === 'weak' || s.focusLevel === 'behind') cls += ' focus';
+                    else if (s.focusLevel === 'good') cls += ' good';
+                    const accTxt = s.accuracy !== null ? `${s.accuracy}%` : '미풀이';
+                    return `<span class="${cls}"><strong>${escapeHtml(s.subject)}</strong> ${s.attempted}/${s.total}<small> · ${accTxt}</small></span>`;
+                }).join('');
+
+                const reasonLine = display.isRetry
+                    ? '방금 틀린 문제 즉시 재도전 (보기 순서 변경)'
+                    : (display.adaptiveReason || `${quiz.subject} AI 맞춤 출제`);
+
+                topControlsHtml = `
+                    <div class="exam-adaptive-box">
+                        <div class="exam-adaptive-top">
+                            <span class="exam-adaptive-title">🤖 전 과목 통합 AI 자동 조절</span>
+                            ${focusBadgeHtml}
+                        </div>
+                        <div class="exam-adaptive-chips">${subjChipsHtml}</div>
+                        <div class="exam-adaptive-reason">💡 이번 출제: <strong>${escapeHtml(reasonLine)}</strong></div>
+                    </div>
+                `;
             }
 
             const retryBannerHtml = (!isWrongDrill && display.isRetry)
@@ -2347,12 +2709,12 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
 
             const progressText = isWrongDrill
                 ? `오답 ${examWrongDrillIndex + 1} / ${examWrongDrillQueue.length}`
-                : (display.isRetry ? '오답 재도전 🔁' : `${currentExamIndex + 1} / ${questions.length}`);
+                : (display.isRetry ? '오답 재도전 🔁' : `누적 ${analysis.attemptedCount} / ${analysis.totalPool}문제`);
 
             container.innerHTML = `
                 <section class="exam-quiz-card">
                     <div class="exam-heading">📚 기말고사 대비</div>
-                    <p class="exam-subtitle">중2 2학기 선택형 대비 · 과목 골고루 출제</p>
+                    <p class="exam-subtitle">전 과목 통합 · AI가 정오답·진도를 보고 자동 조절</p>
                     ${buildExamPiggyBankStripHtml()}
                     ${scheduleBannerHtml}
                     ${submodeTabsHtml}
@@ -2378,12 +2740,9 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             startExamTimer();
         }
 
-        function setExamSubject(subject) {
-            currentExamSubject = subject;
+        function setExamSubject() {
+            currentExamSubject = '전체';
             examSubMode = 'practice';
-            examQuizQueue = buildExamQueue(subject);
-            examQueueSubject = subject;
-            currentExamIndex = 0;
             examRetryQueue = [];
             currentExamDisplay = null;
             selectedExamOption = null;
@@ -2559,16 +2918,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 return;
             }
 
-            const questions = getExamQuestions();
-            if (!questions.length) return;
-
-            const wasNormalQuestion = !currentExamDisplay || !currentExamDisplay.isRetry;
-            if (wasNormalQuestion) {
-                currentExamIndex = (currentExamIndex + 1) % questions.length;
-                if (currentExamIndex === 0) {
-                    examQuizQueue = buildExamQueue(currentExamSubject);
-                }
-            }
+            if (typeof EXAM_QUIZ_POOL === 'undefined' || !Array.isArray(EXAM_QUIZ_POOL) || EXAM_QUIZ_POOL.length === 0) return;
 
             // 대기 중인 오답 재출제 카운트 감소
             examRetryQueue.forEach(item => {
@@ -2578,9 +2928,15 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             const readyIdx = examRetryQueue.findIndex(item => item.waitSteps <= 0);
             if (readyIdx >= 0) {
                 const retryItem = examRetryQueue.splice(readyIdx, 1)[0];
-                currentExamDisplay = createExamDisplayItem(retryItem.quiz, true);
+                recordExamAskedHistory(retryItem.quiz);
+                currentExamDisplay = createExamDisplayItem(retryItem.quiz, true, '방금 틀린 문제 즉시 재도전', true);
             } else {
-                currentExamDisplay = createExamDisplayItem(examQuizQueue[currentExamIndex], false);
+                // 🤖 방금 제출한 정오답까지 즉시 반영하여 다음 최적의 문제를 동적 선정!
+                const picked = pickNextAdaptiveExamQuiz();
+                if (!picked || !picked.quiz) return;
+                recordExamAskedHistory(picked.quiz);
+                examSessionSolvedCount++;
+                currentExamDisplay = createExamDisplayItem(picked.quiz, false, picked.reason, picked.isShuffleOptions);
             }
 
             selectedExamOption = null;
@@ -3258,6 +3614,9 @@ async function insertStudyLog(subject, content, detail) {
         let examQuizQueue = [];
         let examQueueSubject = null;
         let examRetryQueue = [];
+        let examRecentSubjects = [];
+        let examRecentQuestionIds = [];
+        let examSessionSolvedCount = 0;
         let currentExamDisplay = null;
         let examQuestionShownAt = 0;
         let examNextUnlockAt = 0;
