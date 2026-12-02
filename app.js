@@ -256,6 +256,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     switchMainTab('life');
                 } else if (userNickname === '희진') {
                     switchMainTab('study');
+                } else if (userNickname === '아람') {
+                    switchMainTab(isCommonQuizPausedForExam() ? 'exam' : 'study');
                 }
                 loadMyHistory();
                 loadHabitRecords();
@@ -363,6 +365,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 switchMainTab('life');
             } else if (userNickname === '희진') {
                 switchMainTab('study');
+            } else if (userNickname === '아람') {
+                switchMainTab(isCommonQuizPausedForExam() ? 'exam' : 'study');
             }
             loadMyHistory();
             loadWords();
@@ -381,10 +385,22 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
 
+        const COMMON_QUIZ_PAUSE_UNTIL = '2026-12-16'; // 기말고사 종료일까지 아람 계정 상식 퀴즈 일시 중지 (12/17 자동 재개)
+
+        function isCommonQuizPausedForExam() {
+            if (userNickname !== '아람') return false;
+            const todayStr = getLocalDateStr(new Date());
+            return todayStr <= COMMON_QUIZ_PAUSE_UNTIL;
+        }
+
         function switchMainTab(tab) {
             // 아람이 외 계정(희진, 아빠, 희진부모 등)은 기말고사 탭 접근 불가
             if (tab === 'exam' && userNickname !== '아람') {
                 tab = 'study';
+            }
+            // 기말고사 종료일(12/16)까지 아람 계정 상식 퀴즈 일시 중지 → 기말고사 대비로 자동 이동
+            if (tab === 'study' && isCommonQuizPausedForExam()) {
+                tab = 'exam';
             }
 
             if (tab !== 'exam' && typeof stopExamTimer === 'function') {
@@ -406,6 +422,10 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             // 기말고사 대비 탭 버튼은 '아람' 계정에서만 노출 (희진이와 학교/시험 범위가 다름)
             if (btnExam) {
                 btnExam.style.display = (userNickname === '아람') ? '' : 'none';
+            }
+            // 기말 집중 기간(12/16까지) 아람 계정에서는 상식 퀴즈 탭 숨김 (12/17 자동 복구)
+            if (btnStudy) {
+                btnStudy.style.display = isCommonQuizPausedForExam() ? 'none' : '';
             }
 
             // 아빠 및 희진부모 계정일 때는 상단 모드 전환 탭을 숨기고 코칭/리포트 화면만 표시
@@ -704,6 +724,11 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 cardContainer.innerHTML = '';
                 cardContainer.style.display = 'none';
                 return;
+            }
+
+            // 기말고사 집중 기간 아람 계정 상식 퀴즈 차단 안전장치
+            if (currentMainTab === 'study' && isCommonQuizPausedForExam()) {
+                currentMainTab = 'exam';
             }
 
             // 기말고사 대비 및 오늘의 복습 분기
