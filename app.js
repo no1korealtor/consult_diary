@@ -1273,6 +1273,29 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         /**
+         * 📅 시험 직전(12/13~16) 시간표 연동 자동 집중 부스트 판별
+         * - 12/13 ~ 12/14 11:00: 1일차(국어·과학) 집중
+         * - 12/14 11:00 ~ 12/15 11:00: 2일차(역사·영어) 집중 (1일차 완료 감점)
+         * - 12/15 11:00 ~ 12/16 11:00: 3일차(수학·한문) 집중 (1·2일차 완료 감점)
+         */
+        function getExamImminentBoostInfo() {
+            const now = new Date();
+            const dStr = getLocalDateStr(now);
+            const hour = now.getHours();
+
+            if (dStr === '2026-12-13' || (dStr === '2026-12-14' && hour < 11)) {
+                return { active: true, label: '1일차 직전 집중 (국어·과학)', boostSubjects: ['국어', '과학'], doneSubjects: [] };
+            }
+            if ((dStr === '2026-12-14' && hour >= 11) || (dStr === '2026-12-15' && hour < 11)) {
+                return { active: true, label: '2일차 직전 집중 (역사·영어)', boostSubjects: ['역사', '영어'], doneSubjects: ['국어', '과학'] };
+            }
+            if ((dStr === '2026-12-15' && hour >= 11) || (dStr === '2026-12-16' && hour < 11)) {
+                return { active: true, label: '마지막 날 집중 (수학·한문)', boostSubjects: ['수학', '한문'], doneSubjects: ['국어', '과학', '역사', '영어'] };
+            }
+            return { active: false, label: '', boostSubjects: [], doneSubjects: [] };
+        }
+
+        /**
          * 🤖 전 과목 실시간 학습 현황·정오답·진도 기반 AI 자동 밸런싱 지표 계산
          */
         function getExamAdaptiveMetrics() {
@@ -1352,6 +1375,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             const recentWindow = examRecentSubjects.slice(-8);
             const lastSubject = examRecentSubjects.length > 0 ? examRecentSubjects[examRecentSubjects.length - 1] : null;
             const prev2Subject = examRecentSubjects.length > 1 ? examRecentSubjects[examRecentSubjects.length - 2] : null;
+            const imminentBoost = getExamImminentBoostInfo();
 
             subjects.forEach(s => {
                 const tries = s.correctAttempts + s.wrongAttempts;
@@ -1372,18 +1396,29 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 // 3) 미해결 오답 비율 점수
                 const wrongRatioScore = (s.needReviewCount / Math.max(1, s.total)) * 38;
 
-                s.baseNeedScore = progressScore + accuracyScore + wrongRatioScore;
+                // 3-b) 시험 직전(12/13~16) 내일 시험 과목 자동 집중 부스트 & 완료 과목 비중 축소
+                const isImminent = imminentBoost.active && imminentBoost.boostSubjects.includes(s.subject);
+                const isDoneExam = imminentBoost.active && imminentBoost.doneSubjects.includes(s.subject);
+                const scheduleBoost = isImminent ? 38 : (isDoneExam ? -55 : 0);
+
+                s.baseNeedScore = Math.max(1, progressScore + accuracyScore + wrongRatioScore + scheduleBoost);
 
                 // 4) 연속 출제 및 단기 쏠림 방지 페널티 + 오래 안 나온 과목 감각 유지 보너스
                 let recencyPenalty = s.recentCount * 14;
                 if (lastSubject === s.subject) recencyPenalty += 58;
                 else if (prev2Subject === s.subject) recencyPenalty += 18;
-                const neglectBonus = (recentWindow.length >= 6 && s.recentCount === 0) ? 18 : 0;
+                const neglectBonus = (!isDoneExam && recentWindow.length >= 6 && s.recentCount === 0) ? 18 : 0;
 
                 s.selectionScore = s.baseNeedScore - recencyPenalty + neglectBonus;
 
                 // 과목별 집중 이유 라벨 결정
-                if (s.needReviewCount >= 2 && s.accuracy !== null && s.accuracy < 70) {
+                if (isImminent) {
+                    s.focusTag = '내일 시험 집중';
+                    s.focusLevel = 'weak';
+                } else if (isDoneExam) {
+                    s.focusTag = '시험 완료';
+                    s.focusLevel = 'good';
+                } else if (s.needReviewCount >= 2 && s.accuracy !== null && s.accuracy < 70) {
                     s.focusTag = '약점 집중';
                     s.focusLevel = 'weak';
                 } else if (progressGap >= 0.12 || (s.attempted === 0 && avgProgress > 0.05)) {
@@ -1410,7 +1445,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 subjectMap,
                 unitMap,
                 avgProgress,
-                focusSubject
+                focusSubject,
+                imminentBoost
             };
         }
 
@@ -1753,6 +1789,19 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
 
         function toggleExamSchedule() {
             isExamScheduleOpen = !isExamScheduleOpen;
+            if (isExamScheduleOpen) isExamCheatSheetOpen = false;
+            renderCard();
+        }
+
+        function toggleExamCheatSheet() {
+            isExamCheatSheetOpen = !isExamCheatSheetOpen;
+            if (isExamCheatSheetOpen) isExamScheduleOpen = false;
+            renderCard();
+        }
+
+        function setExamCheatSheetSubject(subj) {
+            examCheatSheetSubject = subj;
+            isExamCheatSheetOpen = true;
             renderCard();
         }
 
@@ -2417,6 +2466,28 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 }).join('');
                 scheduleDetailHtml = `<div class="exam-schedule-detail"><div class="exam-sched-time">⏰ ${escapeHtml(EXAM_SCHEDULE_INFO.entryTime)}</div>${daysHtml}</div>`;
             }
+
+            let cheatSheetHtml = '';
+            if (isExamCheatSheetOpen && typeof EXAM_CHEAT_SHEET !== 'undefined' && Array.isArray(EXAM_CHEAT_SHEET) && EXAM_CHEAT_SHEET.length > 0) {
+                const activeEntry = EXAM_CHEAT_SHEET.find(c => c.subject === examCheatSheetSubject) || EXAM_CHEAT_SHEET[0];
+                const tabsHtml = EXAM_CHEAT_SHEET.map(c => {
+                    const activeCls = c.subject === activeEntry.subject ? 'active' : '';
+                    return `<button type="button" class="exam-cheat-tab ${activeCls}" onclick="setExamCheatSheetSubject('${c.subject}')">${escapeHtml(c.icon)} ${escapeHtml(c.subject)}</button>`;
+                }).join('');
+                const cardsHtml = activeEntry.items.map(it => `
+                    <div class="exam-cheat-card">
+                        <div class="exam-cheat-card-title">📌 ${escapeHtml(it.title)}</div>
+                        <div class="exam-cheat-card-body">${escapeHtml(it.body)}</div>
+                    </div>
+                `).join('');
+                cheatSheetHtml = `
+                    <div class="exam-cheat-panel">
+                        <div class="exam-cheat-tabs">${tabsHtml}</div>
+                        ${cardsHtml}
+                    </div>
+                `;
+            }
+
             return `
                 <div class="exam-schedule-bar">
                     <div class="exam-schedule-top">
@@ -2424,9 +2495,13 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                             <span>📅 기말고사 (12/14~16)</span>
                             <span class="exam-dday-pill">${getExamDdayText()}</span>
                         </div>
-                        <button type="button" class="exam-sched-toggle" onclick="toggleExamSchedule()">${isExamScheduleOpen ? '시간표 접기 ▲' : '시간표·범위 보기 ▼'}</button>
+                        <div class="exam-sched-btn-group">
+                            <button type="button" class="exam-cheat-toggle ${isExamCheatSheetOpen ? 'active' : ''}" onclick="toggleExamCheatSheet()">${isExamCheatSheetOpen ? '요약 닫기 ▲' : '📖 1분 요약 ▼'}</button>
+                            <button type="button" class="exam-sched-toggle" onclick="toggleExamSchedule()">${isExamScheduleOpen ? '시간표 ▲' : '시간표 ▼'}</button>
+                        </div>
                     </div>
                     ${scheduleDetailHtml}
+                    ${cheatSheetHtml}
                 </div>
             `;
         }
@@ -2647,9 +2722,12 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 `;
             } else {
                 const focusSubj = adaptiveMetrics && adaptiveMetrics.focusSubject;
-                const focusBadgeHtml = focusSubj
-                    ? `<span class="exam-adaptive-focus-pill">🎯 집중: ${escapeHtml(focusSubj.subject)} (${escapeHtml(focusSubj.focusTag)})</span>`
-                    : `<span class="exam-adaptive-focus-pill">✨ 전 과목 균형</span>`;
+                const imm = adaptiveMetrics && adaptiveMetrics.imminentBoost;
+                const focusBadgeHtml = (imm && imm.active)
+                    ? `<span class="exam-adaptive-focus-pill" style="background:#ea580c;">🔥 ${escapeHtml(imm.label)}</span>`
+                    : (focusSubj
+                        ? `<span class="exam-adaptive-focus-pill">🎯 집중: ${escapeHtml(focusSubj.subject)} (${escapeHtml(focusSubj.focusTag)})</span>`
+                        : `<span class="exam-adaptive-focus-pill">✨ 전 과목 균형</span>`);
 
                 const subjChipsHtml = (adaptiveMetrics ? adaptiveMetrics.subjects : []).map(s => {
                     const isCurrent = (s.subject === quiz.subject);
@@ -3676,6 +3754,8 @@ async function insertStudyLog(subject, content, detail) {
         let examLastSuspectGuess = false;
         let examCountdownTimer = null;
         let isExamScheduleOpen = false;
+        let isExamCheatSheetOpen = false;
+        let examCheatSheetSubject = '수학';
         let examSubMode = 'practice'; // 'practice' | 'mock' | 'analysis' | 'wrong_drill'
         let examWrongDrillQueue = [];
         let examWrongDrillIndex = 0;
