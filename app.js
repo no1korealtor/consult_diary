@@ -355,6 +355,14 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             }
             
             localStorage.setItem('study_currentUser', userNickname);
+            // 계정 전환/재로그인 시 이전 세션 캐시 및 동기화 플래그 초기화
+            hasReviewSynced = false;
+            isReviewSyncing = false;
+            currentExamDisplay = null;
+            examRetryQueue = [];
+            examRecentSubjects = [];
+            examRecentQuestionIds = [];
+            examSessionSolvedCount = 0;
             loadStats();
 
             const overlay = document.getElementById('name-modal-overlay');
@@ -844,14 +852,30 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 // 기기 간 저금통·기말고사 적립 완료 문제 목록 동기화
                 const bankSynced = await loadQuizBankFromSupabase();
 
-                // Supabase study_logs에서 해당 사용자의 과거 퀴즈 기록 로드 (시간 오름차순)
-                const { data, error } = await supabaseClient
-                    .from('study_logs')
-                    .select('*')
-                    .eq('creator', userNickname)
-                    .in('subject', ['COMMON_QUIZ', 'EXAM_QUIZ', 'REVIEW_QUIZ'])
-                    .order('created_at', { ascending: true })
-                    .limit(400);
+                // Supabase study_logs에서 과거 퀴즈 기록 로드 (기말고사 전용 최신순 500건 + 상식/복습 최신순 400건 분리 조회하여 400건 초과 누락 원천 차단!)
+                const [examLogsRes, commonLogsRes] = await Promise.all([
+                    supabaseClient
+                        .from('study_logs')
+                        .select('*')
+                        .eq('creator', userNickname)
+                        .eq('subject', 'EXAM_QUIZ')
+                        .order('created_at', { ascending: false })
+                        .limit(500),
+                    supabaseClient
+                        .from('study_logs')
+                        .select('*')
+                        .eq('creator', userNickname)
+                        .in('subject', ['COMMON_QUIZ', 'REVIEW_QUIZ'])
+                        .order('created_at', { ascending: false })
+                        .limit(400)
+                ]);
+
+                const error = examLogsRes.error && commonLogsRes.error ? examLogsRes.error : null;
+                const combinedRows = [
+                    ...(Array.isArray(examLogsRes.data) ? examLogsRes.data : []),
+                    ...(Array.isArray(commonLogsRes.data) ? commonLogsRes.data : [])
+                ].sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
+                const data = combinedRows;
 
                 if (!error && Array.isArray(data) && data.length > 0) {
                     const localRecords = UniversalReviewManager.loadRecords(userNickname);
