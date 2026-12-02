@@ -256,7 +256,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     switchMainTab('life');
                 } else if (userNickname === '희진') {
                     switchMainTab('study');
-                } else if (userNickname === '아람') {
+                } else if (userNickname === '아람' || userNickname === '친구') {
                     switchMainTab(isCommonQuizPausedForExam() ? 'exam' : 'study');
                 }
                 loadMyHistory();
@@ -340,8 +340,10 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             
             if (input === '4321') {
                 userNickname = '아빠';
-            } else if (input === '1234') {
+            } else if (input === '1210') {
                 userNickname = '아람';
+            } else if (input === '1100') {
+                userNickname = '친구';
             } else if (input === '1111') {
                 userNickname = '희진';
             } else if (input === '0000') {
@@ -365,7 +367,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 switchMainTab('life');
             } else if (userNickname === '희진') {
                 switchMainTab('study');
-            } else if (userNickname === '아람') {
+            } else if (userNickname === '아람' || userNickname === '친구') {
                 switchMainTab(isCommonQuizPausedForExam() ? 'exam' : 'study');
             }
             loadMyHistory();
@@ -385,20 +387,32 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
 
-        const COMMON_QUIZ_PAUSE_UNTIL = '2026-12-16'; // 기말고사 종료일까지 아람 계정 상식 퀴즈 일시 중지 (12/17 자동 재개)
+        const COMMON_QUIZ_PAUSE_UNTIL = '2026-12-16'; // 기말고사 종료일까지 같은 학교 학생(아람·친구) 상식 퀴즈 일시 중지 (12/17 자동 재개)
+
+        function isExamEligibleStudent() {
+            return userNickname === '아람' || userNickname === '친구';
+        }
+
+        function isExamRewardEnabled() {
+            return userNickname === '아람'; // 50원 용돈 저금통 & 쿠폰은 아람 계정 전용
+        }
 
         function isCommonQuizPausedForExam() {
-            if (userNickname !== '아람') return false;
+            if (!isExamEligibleStudent()) return false;
             const todayStr = getLocalDateStr(new Date());
             return todayStr <= COMMON_QUIZ_PAUSE_UNTIL;
         }
 
         function switchMainTab(tab) {
-            // 아람이 외 계정(희진, 아빠, 희진부모 등)은 기말고사 탭 접근 불가
-            if (tab === 'exam' && userNickname !== '아람') {
+            // 같은 학교 학생(아람, 친구) 외 계정(희진, 아빠, 희진부모 등)은 기말고사 탭 접근 불가
+            if (tab === 'exam' && !isExamEligibleStudent()) {
                 tab = 'study';
             }
-            // 기말고사 종료일(12/16)까지 아람 계정 상식 퀴즈 일시 중지 → 기말고사 대비로 자동 이동
+            // 친구·희진 계정은 아람이 사생활 보호를 위해 생활·출결·과제 코칭 탭 접근 완전 차단
+            if (tab === 'life' && (userNickname === '친구' || userNickname === '희진')) {
+                tab = userNickname === '친구' ? 'exam' : 'study';
+            }
+            // 기말고사 종료일(12/16)까지 아람·친구 계정 상식 퀴즈 일시 중지 → 기말고사 대비로 자동 이동
             if (tab === 'study' && isCommonQuizPausedForExam()) {
                 tab = 'exam';
             }
@@ -419,11 +433,11 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             const habitContainer = document.getElementById('habit-container');
             const historyContainer = document.getElementById('history-container');
 
-            // 기말고사 대비 탭 버튼은 '아람' 계정에서만 노출 (희진이와 학교/시험 범위가 다름)
+            // 기말고사 대비 탭 버튼은 같은 학교 학생('아람', '친구')에서만 노출
             if (btnExam) {
-                btnExam.style.display = (userNickname === '아람') ? '' : 'none';
+                btnExam.style.display = isExamEligibleStudent() ? '' : 'none';
             }
-            // 기말 집중 기간(12/16까지) 아람 계정에서는 상식 퀴즈 탭 숨김 (12/17 자동 복구)
+            // 기말 집중 기간(12/16까지) 아람·친구 계정에서는 상식 퀴즈 탭 숨김 (12/17 자동 복구)
             if (btnStudy) {
                 btnStudy.style.display = isCommonQuizPausedForExam() ? 'none' : '';
             }
@@ -445,6 +459,11 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 if (mainModeNav) mainModeNav.style.display = '';
                 if (btnLife) btnLife.style.display = 'none';
                 if (btnExam) btnExam.style.display = 'none';
+            } else if (userNickname === '친구') {
+                // 친구(같은 학교 학생) 계정: 기말고사 대비 + 오늘의 복습 제공, 아람이 생활·출결 탭 완전 숨김
+                if (mainModeNav) mainModeNav.style.display = '';
+                if (btnLife) btnLife.style.display = 'none';
+                if (btnExam) btnExam.style.display = '';
             } else {
                 if (mainModeNav) mainModeNav.style.display = '';
                 if (btnLife) btnLife.style.display = '';
@@ -510,6 +529,9 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             } else if (userNickname === '희진') {
                 habitNavBtn = '';
                 document.getElementById('date-stats-text').innerText = `${dateStr} | 희진이 상식 퀴즈 모드`;
+            } else if (userNickname === '친구') {
+                habitNavBtn = '';
+                document.getElementById('date-stats-text').innerText = `${dateStr} | 기말고사 함께 공부 모드 📚`;
             } else if (userNickname) {
                 habitNavBtn = `<button onclick="scrollToHabit()" style="background:linear-gradient(135deg, #a18cd1 0%, #fbc2eb 100%); border:none; color:white; padding:4px 12px; border-radius:12px; font-size:13px; font-weight:bold; margin-left:6px; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.15); font-family:'Jua', sans-serif;">🌟 내 출석·공부 달력</button>`;
                 document.getElementById('date-stats-text').innerText = `${dateStr} | 오늘 암기: ${dailyProgress}개`;
@@ -2056,7 +2078,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 if (isCorrect) {
                     correctCount++;
                     subjectBreakdown[q.subject].correct++;
-                    if (!suspectGuess && !quizBankState.rewardedExamIds.includes(q.id)) {
+                    if (isExamRewardEnabled() && !suspectGuess && !quizBankState.rewardedExamIds.includes(q.id)) {
                         quizBankState.currentPoints = (quizBankState.currentPoints || 0) + 50;
                         quizBankState.totalAnswered = (quizBankState.totalAnswered || 0) + 1;
                         quizBankState.rewardedExamIds.push(q.id);
@@ -2218,8 +2240,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                             <div class="mock-intro-title">⏱️ AI 통합 실전 모의고사 (${maxQ}문제 · 15분)</div>
                             <p class="mock-intro-desc">
                                 과목을 따로 고르지 않아도 AI가 정오답·진도를 분석해 <strong>전 과목을 균형 있게</strong> 출제해요!<br>
-                                ${focusTipHtml}<br>
-                                처음 맞힌 정답은 <strong>문제당 +50원</strong>이 저금통에 자동 적립돼요 🪙
+                                ${focusTipHtml}${isExamRewardEnabled() ? '<br>처음 맞힌 정답은 <strong>문제당 +50원</strong>이 저금통에 자동 적립돼요 🪙' : ''}
                             </p>
                             <div class="exam-adaptive-chips" style="justify-content:center; margin-bottom:14px;">${allocChipsHtml}</div>
                             <button type="button" class="mock-start-btn" onclick="startMockExam()">🚀 AI 통합 모의고사 시작하기!</button>
@@ -2411,6 +2432,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         function buildExamPiggyBankStripHtml() {
+            if (!isExamRewardEnabled()) return '';
             const currentWon = (quizBankState && quizBankState.currentPoints) ? quizBankState.currentPoints : 0;
             const percent = Math.min(100, Math.round((currentWon / 2000) * 100));
             const rewardedCount = (quizBankState && Array.isArray(quizBankState.rewardedExamIds))
@@ -2757,7 +2779,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     <div class="exam-question">${escapeHtml(quiz.question)}</div>
                     <div class="exam-options">${optionsHtml}</div>
                     ${actionHtml}
-                    <p class="exam-note">※ 기말고사 문제는 처음 맞힐 때마다 하루 한도 없이 +50원씩 저금통에 합산 적립됩니다! (찍기 의심 풀이는 제외)</p>
+                    ${isExamRewardEnabled() ? `<p class="exam-note">※ 기말고사 문제는 처음 맞힐 때마다 하루 한도 없이 +50원씩 저금통에 합산 적립됩니다! (찍기 의심 풀이는 제외)</p>` : `<p class="exam-note">※ 전 6과목(국·영·수·과·역·한문) 기말고사 대비 문제 풀이 기록이 자동으로 저장됩니다.</p>`}
                 </section>
             `;
 
@@ -2826,37 +2848,39 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             } else {
                 examNextUnlockAt = 0;
 
-                // 🪙 기말고사 정답 시 기존 저금통에 +50원 적립 (하루 금액 제한 없음 · 문제당 최초 정답 1회 · 찍기 의심 제외)
-                if (!Array.isArray(quizBankState.rewardedExamIds)) {
-                    quizBankState.rewardedExamIds = [];
-                }
-                if (suspectGuess) {
-                    examLastRewardStatus = 'guess_blocked';
-                } else if (quizBankState.rewardedExamIds.includes(quiz.id)) {
-                    examLastRewardStatus = 'already_rewarded';
-                } else {
-                    quizBankState.currentPoints = (quizBankState.currentPoints || 0) + 50;
-                    quizBankState.totalAnswered = (quizBankState.totalAnswered || 0) + 1;
-                    quizBankState.rewardedExamIds.push(quiz.id);
-                    dailyProgress++;
-                    examLastRewardWon = 50;
-
-                    if (quizBankState.currentPoints >= 2000) {
-                        await grantQuizRewardCoupon();
-                        quizBankState.currentPoints = Math.max(0, quizBankState.currentPoints - 2000);
-                        examLastRewardStatus = 'coupon';
-                    } else {
-                        examLastRewardStatus = 'earned';
+                // 🪙 기말고사 정답 시 기존 저금통에 +50원 적립 (아람 계정 전용 · 하루 금액 제한 없음 · 문제당 최초 정답 1회 · 찍기 의심 제외)
+                if (isExamRewardEnabled()) {
+                    if (!Array.isArray(quizBankState.rewardedExamIds)) {
+                        quizBankState.rewardedExamIds = [];
                     }
-                    saveStats();
+                    if (suspectGuess) {
+                        examLastRewardStatus = 'guess_blocked';
+                    } else if (quizBankState.rewardedExamIds.includes(quiz.id)) {
+                        examLastRewardStatus = 'already_rewarded';
+                    } else {
+                        quizBankState.currentPoints = (quizBankState.currentPoints || 0) + 50;
+                        quizBankState.totalAnswered = (quizBankState.totalAnswered || 0) + 1;
+                        quizBankState.rewardedExamIds.push(quiz.id);
+                        dailyProgress++;
+                        examLastRewardWon = 50;
 
-                    if (typeof confetti === 'function') {
-                        confetti({
-                            particleCount: 85,
-                            spread: 65,
-                            origin: { y: 0.65 },
-                            colors: ['#fbbf24', '#8b5cf6', '#10b981', '#60a5fa']
-                        });
+                        if (quizBankState.currentPoints >= 2000) {
+                            await grantQuizRewardCoupon();
+                            quizBankState.currentPoints = Math.max(0, quizBankState.currentPoints - 2000);
+                            examLastRewardStatus = 'coupon';
+                        } else {
+                            examLastRewardStatus = 'earned';
+                        }
+                        saveStats();
+
+                        if (typeof confetti === 'function') {
+                            confetti({
+                                particleCount: 85,
+                                spread: 65,
+                                origin: { y: 0.65 },
+                                colors: ['#fbbf24', '#8b5cf6', '#10b981', '#60a5fa']
+                            });
+                        }
                     }
                 }
             }
@@ -4274,6 +4298,13 @@ async function insertStudyLog(subject, content, detail) {
         async function loadHabitRecords() {
             const container = document.getElementById('habit-container');
             if (!container || !userNickname) return;
+            // 친구·희진 계정은 아람이 사생활 보호를 위해 출결·생활·일정·쿠폰 데이터를 아예 조회·노출하지 않음
+            if (userNickname === '친구' || userNickname === '희진') {
+                container.innerHTML = '';
+                container.style.display = 'none';
+                container.classList.add('hidden');
+                return;
+            }
             container.classList.remove('hidden');
 
             try {
@@ -4433,7 +4464,7 @@ async function insertStudyLog(subject, content, detail) {
             isQuizLogsLoading = true;
             const targetChild = getTargetChild();
             try {
-                // 내 자녀 퀴즈 로그(상식 + 기말고사 대비) & 전체 아이들(교차 분석용) 퀴즈 로그 병렬 조회
+                // 내 자녀 퀴즈 로그(상식 + 기말고사 대비) & 전체 아이들(공동 오답 교차 분석용: 상식 + 기말고사) 병렬 조회
                 const [myChildRes, allChildrenRes] = await Promise.all([
                     supabaseClient
                         .from('study_logs')
@@ -4445,9 +4476,9 @@ async function insertStudyLog(subject, content, detail) {
                     supabaseClient
                         .from('study_logs')
                         .select('*')
-                        .eq('subject', 'COMMON_QUIZ')
+                        .in('subject', ['COMMON_QUIZ', 'EXAM_QUIZ'])
                         .order('created_at', { ascending: false })
-                        .limit(100)
+                        .limit(250)
                 ]);
 
                 if (!myChildRes.error && myChildRes.data) {
@@ -4464,9 +4495,12 @@ async function insertStudyLog(subject, content, detail) {
             }
         }
 
-        // 🔍 두 아이(또는 학습자들) 공통 오답(고난도 함정 문제) 추출 함수
+        // 🔍 두 아이(아람 & 친구 기말고사 / 상식 퀴즈) 공동 오답(고난도 함정 문제) 추출 함수
         function getCommonTrapQuestions() {
             if (!allChildQuizLogs || allChildQuizLogs.length === 0) return [];
+
+            const isDad = (userNickname === '아빠');
+            const isHeejinParent = (userNickname === '희진부모');
 
             const parsedAll = allChildQuizLogs.map(l => {
                 let d = {};
@@ -4474,17 +4508,32 @@ async function insertStudyLog(subject, content, detail) {
                 return { ...l, parsed: d };
             });
 
-            // 문제 질문 텍스트별로 어떤 학습자들이 풀었는지 집계
+            // 문제별로 어떤 학습자들이 풀고 틀렸는지 집계
             const qMap = {};
             parsedAll.forEach(l => {
+                const isExam = (l.subject === 'EXAM_QUIZ');
+                // 희진부모 화면에는 상식 퀴즈만 표시 (아람·친구 기말고사 기록 절대 미노출)
+                if (isHeejinParent && isExam) return;
+
                 const qText = (l.parsed.question || l.content || '').trim();
                 const user = (l.creator || l.parsed.user || '').trim();
                 if (!qText || !user) return;
+                if (user === '아빠' || user === '희진부모') return;
 
-                if (!qMap[qText]) {
-                    qMap[qText] = {
+                // 기말고사는 questionId 우선, 상식은 질문 텍스트 기준으로 키 통일
+                const key = isExam
+                    ? `EXAM::${l.parsed.questionId || qText}`
+                    : `COMMON::${qText}`;
+
+                if (!qMap[key]) {
+                    qMap[key] = {
+                        quizType: isExam ? 'EXAM' : 'COMMON',
+                        examSubject: l.parsed.subject || '',
+                        examUnit: l.parsed.unit || '',
                         question: qText,
-                        category: l.parsed.category || '상식',
+                        category: isExam
+                            ? `${l.parsed.subject || '기말'}${l.parsed.unit ? ' · ' + l.parsed.unit : ''}`
+                            : (l.parsed.category || '상식'),
                         answer: l.parsed.answer || '',
                         explanation: l.parsed.explanation || '',
                         usersAnswered: new Set(),
@@ -4493,28 +4542,56 @@ async function insertStudyLog(subject, content, detail) {
                     };
                 }
 
-                qMap[qText].usersAnswered.add(user);
+                qMap[key].usersAnswered.add(user);
                 if (!l.parsed.isCorrect) {
-                    qMap[qText].wrongUsers.add(user);
-                    if (!qMap[qText].userWrongChoices[user]) {
-                        qMap[qText].userWrongChoices[user] = l.parsed.chosen;
+                    qMap[key].wrongUsers.add(user);
+                    if (!qMap[key].userWrongChoices[user] && l.parsed.chosen) {
+                        qMap[key].userWrongChoices[user] = l.parsed.chosen;
                     }
                 }
             });
 
-            // 2명 이상의 학습자(아람 & 희진)가 모두 오답을 낸 고난도 함정 문제 선별
             const commonTraps = [];
             Object.values(qMap).forEach(item => {
-                if (item.wrongUsers.size >= 2) {
+                if (item.quizType === 'EXAM') {
+                    // 아빠 화면: 아람 & 친구 두 명 모두 틀린 기말고사 공동 오답 선별
+                    if (isDad && item.wrongUsers.has('아람') && item.wrongUsers.has('친구')) {
+                        commonTraps.push({
+                            quizType: 'EXAM',
+                            examSubject: item.examSubject,
+                            examUnit: item.examUnit,
+                            question: item.question,
+                            category: item.category,
+                            answer: item.answer,
+                            explanation: item.explanation,
+                            wrongCount: item.wrongUsers.size,
+                            wrongUsersList: ['아람', '친구'],
+                            userWrongChoices: item.userWrongChoices
+                        });
+                    }
+                } else if (item.wrongUsers.size >= 2) {
+                    // 상식 퀴즈 공동 오답 (희진부모는 희진 포함 항목만)
+                    if (isHeejinParent && !item.wrongUsers.has('희진')) return;
+                    if (isDad && !item.wrongUsers.has('아람')) return;
                     commonTraps.push({
+                        quizType: 'COMMON',
+                        examSubject: '',
+                        examUnit: '',
                         question: item.question,
                         category: item.category,
                         answer: item.answer,
                         explanation: item.explanation,
                         wrongCount: item.wrongUsers.size,
-                        wrongUsersList: Array.from(item.wrongUsers)
+                        wrongUsersList: Array.from(item.wrongUsers),
+                        userWrongChoices: item.userWrongChoices
                     });
                 }
+            });
+
+            // 기말고사(아람 & 친구) 공동 오답을 상단에 우선 표시
+            commonTraps.sort((a, b) => {
+                if (a.quizType !== b.quizType) return a.quizType === 'EXAM' ? -1 : 1;
+                return b.wrongCount - a.wrongCount;
             });
 
             return commonTraps;
@@ -4872,37 +4949,58 @@ async function insertStudyLog(subject, content, detail) {
             }, 600);
         }
 
-        // 🚨 두 아이 모두 틀린 고난도 함정 문제 UI 카드 생성 함수
+        // 🚨 두 아이(아람 & 친구 등) 모두 틀린 공동 오답 주의 문제 UI 카드 생성 함수
         function generateCommonTrapsHtml() {
             const traps = getCommonTrapQuestions();
             if (!traps || traps.length === 0) return '';
 
-            const trapItems = traps.map((t, idx) => `
-                <div style="background:#fff; border-left:4px solid #ef4444; border-radius:8px; padding:10px 12px; margin-bottom:8px; box-shadow:0 1px 3px rgba(0,0,0,0.04);">
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                        <span style="font-size:11px; font-weight:bold; color:#ef4444; background:#fee2e2; padding:2px 8px; border-radius:6px;">⚠️ 또래 공통 오답 (오답률 100%)</span>
-                        <span style="font-size:11px; color:#94a3b8;">${escapeHtml(t.category)}</span>
+            const examTrapCount = traps.filter(t => t.quizType === 'EXAM').length;
+            const headerTitle = (userNickname === '아빠' && examTrapCount > 0)
+                ? `아람 & 친구 공동 오답 주의 문제 (${traps.length}개 · 기말 ${examTrapCount}개)`
+                : `두 아이 모두 틀린 주의 문제 (${traps.length}개)`;
+
+            const trapItems = traps.map((t, idx) => {
+                const badgeText = t.quizType === 'EXAM'
+                    ? '📚 기말 공동 오답 (아람·친구)'
+                    : '⚠️ 또래 공통 오답';
+                const badgeStyle = t.quizType === 'EXAM'
+                    ? 'color:#6d28d9; background:#ede9fe;'
+                    : 'color:#ef4444; background:#fee2e2;';
+                const choices = t.userWrongChoices || {};
+                const choiceParts = (t.wrongUsersList || [])
+                    .filter(u => choices[u])
+                    .map(u => `${escapeHtml(u)}: ${escapeHtml(choices[u])}`);
+                const choicesHtml = choiceParts.length > 0
+                    ? `<div style="font-size:11.5px; color:#b91c1c; margin-top:2px;">❌ 고른 오답 — ${choiceParts.join(' / ')}</div>`
+                    : '';
+                return `
+                    <div style="background:#fff; border-left:4px solid ${t.quizType === 'EXAM' ? '#7c3aed' : '#ef4444'}; border-radius:8px; padding:10px 12px; margin-bottom:8px; box-shadow:0 1px 3px rgba(0,0,0,0.04);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+                            <span style="font-size:11px; font-weight:bold; ${badgeStyle} padding:2px 8px; border-radius:6px;">${badgeText}</span>
+                            <span style="font-size:11px; color:#64748b; font-weight:bold;">${escapeHtml(t.category)}</span>
+                        </div>
+                        <div style="font-size:13px; font-weight:bold; color:#1e293b; margin-bottom:4px; line-height:1.4; white-space:pre-line;">
+                            ${idx + 1}. ${escapeHtml(t.question)}
+                        </div>
+                        ${choicesHtml}
+                        <div style="font-size:12px; color:#059669; font-weight:bold; margin-top:2px;">
+                            ⭕ 실제 정답: ${escapeHtml(t.answer)}
+                        </div>
+                        ${t.explanation ? `<div style="font-size:11px; color:#64748b; margin-top:4px; background:#f8fafc; padding:5px 8px; border-radius:6px;">💡 핵심 해설: ${escapeHtml(t.explanation)}</div>` : ''}
                     </div>
-                    <div style="font-size:13px; font-weight:bold; color:#1e293b; margin-bottom:4px; line-height:1.4;">
-                        ${idx + 1}. ${escapeHtml(t.question)}
-                    </div>
-                    <div style="font-size:12px; color:#059669; font-weight:bold;">
-                        ⭕ 실제 정답: ${escapeHtml(t.answer)}
-                    </div>
-                    ${t.explanation ? `<div style="font-size:11px; color:#64748b; margin-top:3px; background:#f8fafc; padding:4px 8px; border-radius:6px;">💡 핵심 해설: ${escapeHtml(t.explanation)}</div>` : ''}
-                </div>
-            `).join('');
+                `;
+            }).join('');
 
             return `
-                <div style="background:linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%); border:1.5px solid #fca5a5; border-radius:14px; padding:14px 16px; margin-bottom:14px; box-shadow:0 2px 8px rgba(239,68,68,0.08);">
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                        <div style="font-size:14px; font-weight:bold; color:#991b1b; display:flex; align-items:center; gap:6px;">
-                            <span>🔥</span> <strong>두 아이 모두 틀린 주의 문제 (${traps.length}개)</strong>
+                <div style="background:linear-gradient(135deg, #fff1f2 0%, #f5f3ff 100%); border:1.5px solid #c4b5fd; border-radius:14px; padding:14px 16px; margin-bottom:14px; box-shadow:0 2px 8px rgba(124,58,237,0.10);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+                        <div style="font-size:14px; font-weight:bold; color:#5b21b6; display:flex; align-items:center; gap:6px;">
+                            <span>🔥</span> <strong>${headerTitle}</strong>
                         </div>
-                        <span style="font-size:11px; color:#b91c1c; font-weight:bold;">집중 복습 추천</span>
+                        <span style="font-size:11px; color:#7c3aed; font-weight:bold;">시험 전 집중 체크!</span>
                     </div>
-                    <div style="font-size:12px; color:#7f1d1d; line-height:1.5; margin-bottom:10px;">
-                        두 아이가 서로 모르는 상태에서 풀었음에도 <strong>모두 헷갈려 틀린 고난도 함정 문제</strong>입니다. 학생 혼자만의 실수가 아니므로 부모님께서 개념과 해설을 한 번 더 짚어주시면 학습 효과가 배가됩니다! 💖
+                    <div style="font-size:12px; color:#4c1d95; line-height:1.5; margin-bottom:10px;">
+                        두 학생이 각자 풀었음에도 <strong>함께 틀린 고난도 함정 문제</strong>입니다. 학교 시험에서도 헷갈리기 쉬운 핵심 포인트이니 꼭 한 번 더 짚어주세요! 💖
                     </div>
                     <div style="margin-top:6px;">
                         ${trapItems}
@@ -5116,6 +5214,9 @@ async function insertStudyLog(subject, content, detail) {
                 renderHeejinParentView(container);
             } else if (userNickname === '희진') {
                 container.innerHTML = `<div style="text-align:center; padding:30px; font-family:'Jua', sans-serif; color:#64748b;">희진이는 상식 퀴즈 풀이 전용 모드입니다. 😊</div>`;
+            } else if (userNickname === '친구') {
+                container.innerHTML = '';
+                container.style.display = 'none';
             } else if (userNickname === '아빠' && !isDadPreviewMode) {
                 renderDadHabitView(container);
             } else {
