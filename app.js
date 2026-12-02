@@ -2506,7 +2506,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
 
                     ${weakBoxHtml}
 
-                    <div style="font:14px 'Jua',sans-serif; color:#475569; margin:4px 0 8px;">📊 과목별 성취도 & 진도 (국·영·수 추가 시 자동 확장)</div>
+                    <div style="font:14px 'Jua',sans-serif; color:#475569; margin:4px 0 8px;">📊 전 6과목 성취도 & 진도 (국·영·수·과·역·한문)</div>
                     <div class="exam-subj-list">${subjCardsHtml}</div>
 
                     <div class="exam-archive-note">
