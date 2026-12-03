@@ -1842,7 +1842,7 @@ input:checked + .toggle-slider:before {
 /* 하단 플로팅 추천 토스트 */
 .install-toast-pill {
   position: absolute;
-  bottom: calc(max(10px, var(--safe-bottom)) + 58px);
+  bottom: calc(max(14px, var(--safe-bottom)) + 78px);
   left: 14px;
   right: 14px;
   background: rgba(24, 35, 60, 0.95);
@@ -2421,15 +2421,16 @@ input:checked + .toggle-slider:before {
 
 /* 플로팅 하단 메인 기도 시작 CTA 바 */
 .intro-bottom-bar {
+  position: relative;
   padding-left: 16px;
   padding-right: 16px;
-  padding-top: 6px;
-  padding-bottom: max(12px, var(--safe-bottom));
+  padding-top: 8px;
+  padding-bottom: calc(max(14px, var(--safe-bottom)) + 4px);
   display: flex;
   align-items: center;
   flex-shrink: 0;
   background: linear-gradient(180deg, rgba(12, 17, 29, 0) 0%, rgba(12, 17, 29, 0.95) 40%, rgba(12, 17, 29, 1) 100%);
-  z-index: 30;
+  z-index: 40;
 }
 
 .intro-main-start-btn {
@@ -4349,6 +4350,17 @@ html, body, #app, .intro-view, .prayer-view, button, a {
 
 
 /* 설정 모달 & 모든 바텀시트 모달 확실한 팝업 스타일 */
+.modal-backdrop.show,
+#prayerPrepModal.show,
+#resumeConfirmModal.show,
+#exitConfirmModal.show,
+#liturgicalColorModal.show,
+#viaCrucisStationModal.show,
+#wydModal.show,
+#backupModal.show,
+#communityModal.show,
+#installModal.show,
+#completionModal.show,
 #settingsModal.show,
 #trackerModal.show,
 #intentionModal.show,
@@ -4363,6 +4375,17 @@ html, body, #app, .intro-view, .prayer-view, button, a {
   z-index: 100000 !important;
 }
 
+.modal-backdrop.show .bottom-sheet,
+#prayerPrepModal.show .bottom-sheet,
+#resumeConfirmModal.show .bottom-sheet,
+#exitConfirmModal.show .bottom-sheet,
+#liturgicalColorModal.show .bottom-sheet,
+#viaCrucisStationModal.show .bottom-sheet,
+#wydModal.show .bottom-sheet,
+#backupModal.show .bottom-sheet,
+#communityModal.show .bottom-sheet,
+#installModal.show .bottom-sheet,
+#completionModal.show .bottom-sheet,
 #settingsModal.show .bottom-sheet,
 #trackerModal.show .bottom-sheet,
 #intentionModal.show .bottom-sheet,

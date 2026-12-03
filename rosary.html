@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="icons/rosary-gold-192.png?v=50">
   <link rel="apple-touch-icon" sizes="512x512" href="icons/rosary-gold-512.png?v=50">
   <link rel="manifest" href="rosary-manifest.json?v=50">
-  <link rel="stylesheet" href="./rosary.css?v=105">
+  <link rel="stylesheet" href="./rosary.css?v=106">
 </head>
 <body>
 
@@ -147,22 +147,21 @@
 
   
 <script>
-// [시작 시 화면 가림 방지] 모든 모달 초기화
+// [시작 시 화면 가림 방지] 모든 모달 초기화 (사용자가 이미 연 모달은 보존)
 (function() {
   function hideAllModalsOnStart() {
+    if (window.__userModalOpened) return;
     document.querySelectorAll('.modal-backdrop').forEach(function(m) {
-      m.classList.remove('show');
+      if (m.classList.contains('show')) return;
       m.style.display = 'none';
     });
     var ck = document.getElementById('crucifixKissOverlay');
-    if (ck) {
-      ck.classList.remove('show');
+    if (ck && !ck.classList.contains('show')) {
       ck.style.display = 'none';
     }
   }
   hideAllModalsOnStart();
   document.addEventListener('DOMContentLoaded', hideAllModalsOnStart);
-  window.addEventListener('load', hideAllModalsOnStart);
 })();
 </script>
 
@@ -907,7 +906,7 @@
 
         <!-- 하단 시작 & 닫기 버튼 -->
         <div style="display: flex; flex-direction: column; gap: 8px;">
-          <button type="button" id="btnPrepConfirmStart" class="action-pill-btn gold" style="width: 100%; min-height: 56px; padding: 12px 16px; font-size: 1.05rem; font-weight: 800; border-radius: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 16px rgba(243, 198, 105, 0.35); border: 2px solid rgba(243, 198, 105, 0.75); cursor: pointer;">
+          <button type="button" id="btnPrepConfirmStart" class="action-pill-btn gold" onclick="directConfirmPrepStart();" style="width: 100%; min-height: 56px; padding: 12px 16px; font-size: 1.05rem; font-weight: 800; border-radius: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 16px rgba(243, 198, 105, 0.35); border: 2px solid rgba(243, 198, 105, 0.75); cursor: pointer;">
             <span style="font-size: 1.25rem;">✝️</span> <span>이 지향으로 기도 시작하기</span>
           </button>
           <button type="button" id="btnPrepCancel" class="action-pill-btn" onclick="closeAllModalsDirect();" style="width: 100%; min-height: 42px; padding: 8px 16px; font-size: 0.88rem; color: var(--text-muted); background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; cursor: pointer;">
@@ -3493,7 +3492,7 @@ class RosaryApp {
     };
 
     this.deferredInstallPrompt = null;
-    this.isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    this.isStandalone = (typeof window.matchMedia === "function" && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
     this.currentView = "intro";
     this.currentHistoryTab = "dm";
     this.bgmCtx = null;
@@ -6585,7 +6584,9 @@ showCrucifixKissOverlay(onComplete) {
   goToStep(index, animate = true) {
     if (index < 0 || index >= this.steps.length) return;
 
-    const isDecadeChange = this.steps[this.currentIndex]?.sectionCode !== this.steps[index]?.sectionCode;
+    const curStepObj = this.steps[this.currentIndex];
+    const nextStepObj = this.steps[index];
+    const isDecadeChange = (curStepObj ? curStepObj.sectionCode : undefined) !== (nextStepObj ? nextStepObj.sectionCode : undefined);
     this.currentIndex = index;
 
     if (this.settings.hapticEnabled) {
@@ -6984,7 +6985,7 @@ showCrucifixKissOverlay(onComplete) {
       });
     }
     if (this.dom.btnPrepConfirmStart) {
-      this.dom.btnPrepConfirmStart.addEventListener("click", () => {
+      this.dom.btnPrepConfirmStart.onclick = () => {
         const mode = this.prepSelectedMode || this.settings.prayerMode || "physical";
         this.setPrayerMode(mode);
         const inputIntention = this.dom.inputPrepIntention || document.getElementById("inputPrepIntention");
@@ -7014,7 +7015,7 @@ showCrucifixKissOverlay(onComplete) {
 
         this.closeModals();
         this.startPrayer(false);
-      });
+      };
     }
     if (this.dom.btnPrepCancel) {
       this.dom.btnPrepCancel.addEventListener("click", () => {
@@ -7838,11 +7839,13 @@ if (this.dom.btnYeondoBackToIntro) {
 
   openModal(modal) {
     if (modal) {
+      window.__userModalOpened = true;
       modal.classList.add("show");
       modal.style.setProperty("display", "flex", "important");
+      modal.style.setProperty("visibility", "visible", "important");
       modal.style.setProperty("opacity", "1", "important");
       modal.style.setProperty("pointer-events", "auto", "important");
-      modal.style.setProperty("z-index", "99999", "important");
+      modal.style.setProperty("z-index", "100000", "important");
       const sheet = modal.querySelector(".bottom-sheet");
       if (sheet) {
         sheet.style.setProperty("transform", "translateY(0)", "important");
@@ -7933,7 +7936,10 @@ if (this.dom.btnYeondoBackToIntro) {
       }
     } else {
       // 일반 브라우저에서 실행 중일 때 최초 1회 부드럽게 토스트 안내
-      const dismissed = localStorage.getItem("rosary_install_toast_dismissed");
+      let dismissed = null;
+      try {
+        dismissed = localStorage.getItem("rosary_install_toast_dismissed");
+      } catch (e) {}
       if (!dismissed && this.dom.installToastPill) {
         setTimeout(() => {
           if (!this.isStandalone && this.dom.installToastPill) {
@@ -8806,7 +8812,11 @@ if (this.dom.btnYeondoBackToIntro) {
 // 앱 자동 초기화
 document.addEventListener("DOMContentLoaded", () => {
   if (!window.__DISABLE_AUTO_INIT__) {
-    window.rosaryApp = new RosaryApp();
+    try {
+      window.rosaryApp = new RosaryApp();
+    } catch (e) {
+      console.error("RosaryApp init error:", e);
+    }
   }
 });
 </script>
@@ -9504,8 +9514,27 @@ function directCloseSettings() {
   }
 }
 
+function forceShowModalDirect(el) {
+  if (!el) return;
+  window.__userModalOpened = true;
+  el.classList.add("show");
+  el.style.setProperty("display", "flex", "important");
+  el.style.setProperty("visibility", "visible", "important");
+  el.style.setProperty("opacity", "1", "important");
+  el.style.setProperty("pointer-events", "auto", "important");
+  el.style.setProperty("z-index", "100000", "important");
+  var s = el.querySelector(".bottom-sheet");
+  if (s) {
+    s.style.setProperty("display", "block", "important");
+    s.style.setProperty("opacity", "1", "important");
+    s.style.setProperty("visibility", "visible", "important");
+    s.style.setProperty("transform", "translateY(0)", "important");
+  }
+}
+
 function directStartPrayerAction() {
   try {
+    window.__userModalOpened = true;
     closeAllModalsDirect();
 
     var saved = null;
@@ -9532,8 +9561,7 @@ function directStartPrayerAction() {
       }
       var rModal = document.getElementById("resumeConfirmModal");
       if (rModal) {
-        rModal.classList.add("show");
-        rModal.style.setProperty("display", "flex", "important");
+        forceShowModalDirect(rModal);
         return;
       }
     }
@@ -9545,8 +9573,7 @@ function directStartPrayerAction() {
     }
     var prepModal = document.getElementById("prayerPrepModal");
     if (prepModal) {
-      prepModal.classList.add("show");
-      prepModal.style.setProperty("display", "flex", "important");
+      forceShowModalDirect(prepModal);
       return;
     }
 
@@ -9557,6 +9584,37 @@ function directStartPrayerAction() {
     }
   } catch(e) {
     console.error("directStartPrayerAction error:", e);
+  }
+}
+
+function directConfirmPrepStart() {
+  try {
+    var inputIntention = document.getElementById("inputPrepIntention");
+    if (inputIntention) {
+      var val = (inputIntention.value || "").trim();
+      try {
+        if (val) {
+          localStorage.setItem("rosary_active_prayer_intention", val);
+        } else {
+          localStorage.removeItem("rosary_active_prayer_intention");
+        }
+      } catch(e) {}
+    }
+    closeAllModalsDirect();
+    if (window.rosaryApp && typeof window.rosaryApp.startPrayer === "function") {
+      window.rosaryApp.startPrayer(false);
+      return;
+    }
+    var iv = document.getElementById("introView");
+    var pv = document.getElementById("prayerView");
+    if (iv) iv.style.setProperty("display", "none", "important");
+    if (pv) {
+      pv.style.setProperty("display", "flex", "important");
+      pv.style.setProperty("visibility", "visible", "important");
+      pv.style.setProperty("opacity", "1", "important");
+    }
+  } catch(e) {
+    console.error("directConfirmPrepStart error:", e);
   }
 }
 
