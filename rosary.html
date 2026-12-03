@@ -3911,17 +3911,23 @@ class RosaryApp {
     } catch (e) {}
     try {
       if (window.indexedDB) {
-        const req = indexedDB.open("RosarySafeDB", 1);
+        const req = indexedDB.open("RosarySafeDB", 2);
         req.onupgradeneeded = (e) => {
-          const db = e.target.result;
-          if (!db.objectStoreNames.contains("progress")) {
-            db.createObjectStore("progress", { keyPath: "id" });
-          }
+          try {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains("progress")) {
+              db.createObjectStore("progress", { keyPath: "id" });
+            }
+          } catch (err) {}
         };
         req.onsuccess = (e) => {
-          const db = e.target.result;
-          const tx = db.transaction("progress", "readwrite");
-          tx.objectStore("progress").put({ id: "current", data: data, updatedAt: Date.now() });
+          try {
+            const db = e.target.result;
+            if (db.objectStoreNames.contains("progress")) {
+              const tx = db.transaction("progress", "readwrite");
+              tx.objectStore("progress").put({ id: "current", data: data, updatedAt: Date.now() });
+            }
+          } catch (err) {}
         };
       }
     } catch (e) {}
@@ -3939,13 +3945,23 @@ class RosaryApp {
     } catch (e) {}
     try {
       if (window.indexedDB) {
-        const req = indexedDB.open("RosarySafeDB", 1);
+        const req = indexedDB.open("RosarySafeDB", 2);
+        req.onupgradeneeded = (e) => {
+          try {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains("progress")) {
+              db.createObjectStore("progress", { keyPath: "id" });
+            }
+          } catch (err) {}
+        };
         req.onsuccess = (e) => {
-          const db = e.target.result;
-          if (db.objectStoreNames.contains("progress")) {
-            const tx = db.transaction("progress", "readwrite");
-            tx.objectStore("progress").delete("current");
-          }
+          try {
+            const db = e.target.result;
+            if (db.objectStoreNames.contains("progress")) {
+              const tx = db.transaction("progress", "readwrite");
+              tx.objectStore("progress").delete("current");
+            }
+          } catch (err) {}
         };
       }
     } catch (e) {}
