@@ -2524,6 +2524,13 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                             <button type="button" class="exam-sched-toggle" onclick="toggleExamSchedule()">${isExamScheduleOpen ? '시간표 ▲' : '시간표 ▼'}</button>
                         </div>
                     </div>
+                    <div class="exam-workbook-bar">
+                        <span class="exam-wb-label">🖨️ A4 인쇄 워크북</span>
+                        <div class="exam-wb-links">
+                            <a href="english_workbook.html" target="_blank" rel="noopener" class="exam-wb-link eng">📘 영어 7·8과</a>
+                            <a href="math_workbook.html" target="_blank" rel="noopener" class="exam-wb-link math">📐 수학 닮음·확률</a>
+                        </div>
+                    </div>
                     ${scheduleDetailHtml}
                     ${cheatSheetHtml}
                 </div>
@@ -5286,6 +5293,16 @@ async function insertStudyLog(subject, content, detail) {
                             <div class="val" style="color:#f59e0b;">${accuracy}%</div>
                         </div>
                     </div>
+
+                    ${userNickname === '아빠' ? `
+                        <div class="exam-workbook-bar" style="margin:0 0 12px; padding:8px 11px; border-radius:11px; background:#f8fafc; border:1px solid #cbd5e1;">
+                            <span class="exam-wb-label" style="color:#334155;">🖨️ 아람·친구 A4 인쇄 워크북</span>
+                            <div class="exam-wb-links">
+                                <a href="english_workbook.html" target="_blank" rel="noopener" class="exam-wb-link eng">📘 영어 워크북</a>
+                                <a href="math_workbook.html" target="_blank" rel="noopener" class="exam-wb-link math">📐 수학 워크북</a>
+                            </div>
+                        </div>
+                    ` : ''}
 
                     ${examSummaryHtml}
 
