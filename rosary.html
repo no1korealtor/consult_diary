@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="icons/rosary-gold-192.png?v=50">
   <link rel="apple-touch-icon" sizes="512x512" href="icons/rosary-gold-512.png?v=50">
   <link rel="manifest" href="rosary-manifest.json?v=50">
-  <link rel="stylesheet" href="./rosary.css?v=106">
+  <link rel="stylesheet" href="./rosary.css?v=107">
 </head>
 <body>
 
@@ -147,11 +147,23 @@
 
   
 <script>
-// [시작 시 화면 가림 방지] 모든 모달 초기화 (사용자가 이미 연 모달은 보존)
+// [시작 시 화면 가림 방지 & 실제 가시 뷰포트 높이 동기화 (S26 Ultra 등 Android Edge-to-Edge 하단 바 겹침 원천 차단)]
 (function() {
+  function syncRealViewportHeight() {
+    try {
+      var h = window.innerHeight || document.documentElement.clientHeight || 0;
+      if (window.visualViewport && window.visualViewport.height > 0) {
+        h = Math.min(h || window.visualViewport.height, window.visualViewport.height);
+      }
+      if (h > 200) {
+        document.documentElement.style.setProperty('--app-height', Math.round(h) + 'px');
+      }
+    } catch (e) {}
+  }
+
   function hideAllModalsOnStart() {
     if (window.__userModalOpened) return;
-    document.querySelectorAll('.modal-backdrop').forEach(function(m) {
+    document.querySelectorAll('.modal-backdrop, .completion-modal').forEach(function(m) {
       if (m.classList.contains('show')) return;
       m.style.display = 'none';
     });
@@ -160,8 +172,20 @@
       ck.style.display = 'none';
     }
   }
+
+  syncRealViewportHeight();
   hideAllModalsOnStart();
-  document.addEventListener('DOMContentLoaded', hideAllModalsOnStart);
+  document.addEventListener('DOMContentLoaded', function() {
+    syncRealViewportHeight();
+    hideAllModalsOnStart();
+  });
+  window.addEventListener('resize', syncRealViewportHeight);
+  window.addEventListener('orientationchange', function() {
+    setTimeout(syncRealViewportHeight, 120);
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncRealViewportHeight);
+  }
 })();
 </script>
 
@@ -476,7 +500,7 @@
 
       <!-- 플로팅 하단 메인 기도 시작 CTA 버튼 -->
       <footer class="intro-bottom-bar">
-        <button type="button" id="btnStartPrayer" class="intro-main-start-btn" onclick="if(window.rosaryApp){window.rosaryApp.handleStartPrayerRequest();}else{directStartPrayerAction();}" style="position:relative; z-index:100; cursor:pointer;">
+        <button type="button" id="btnStartPrayer" class="intro-main-start-btn" onclick="triggerStartPrayerSafely(event);" style="position:relative; z-index:100; cursor:pointer;">
           <span class="start-rose-icon">🌹</span>
           <span id="btnStartPrayerText">묵주기도 시작하기</span>
           <span class="start-arrow">❯</span>
@@ -4307,19 +4331,28 @@ class RosaryApp {
 
   // '기도 시작하기' 버튼 클릭 시: 진행 중인 이어하기 기록이 있는지 확인
   handleStartPrayerRequest() {
-    if (this.currentPrayerType === "yeondo") {
-      this.switchView("yeondo");
-      return;
-    }
-    const saved = this.loadSavedProgress();
-    const hasActiveProgress = this.isSavedProgressActive(saved);
+    try {
+      if (this.currentPrayerType === "yeondo") {
+        this.switchView("yeondo");
+        return;
+      }
+      const saved = this.loadSavedProgress();
+      const hasActiveProgress = this.isSavedProgressActive(saved);
 
-    if (hasActiveProgress) {
-      // 이어할 기록이 있다면 덮어쓰기 방지 확인 모달 띄우기
-      this.showResumeConfirmModal(saved);
-    } else {
-      // 신규 기도 시작 시: 실물 묵주 유무 및 기도 지향 준비 모달 띄우기
-      this.openPrayerPrepModal();
+      if (hasActiveProgress) {
+        // 이어할 기록이 있다면 덮어쓰기 방지 확인 모달 띄우기
+        this.showResumeConfirmModal(saved);
+      } else {
+        // 신규 기도 시작 시: 실물 묵주 유무 및 기도 지향 준비 모달 띄우기
+        this.openPrayerPrepModal();
+      }
+    } catch (err) {
+      console.error("handleStartPrayerRequest error:", err);
+      if (typeof directStartPrayerAction === "function") {
+        directStartPrayerAction();
+      } else {
+        this.openPrayerPrepModal();
+      }
     }
   }
 
@@ -6960,10 +6993,14 @@ showCrucifixKissOverlay(onComplete) {
       });
     }
 
-    // 0-5) 인트로 메인 '기도 시작하기'는 directStartPrayerAction() 인라인 핸들러에서 100% 보장 처리
+    // 0-5) 인트로 메인 '기도 시작하기'는 triggerStartPrayerSafely()를 통해 터치/클릭 중복 없이 100% 보장 처리
     if (this.dom.btnStartPrayer) {
       this.dom.btnStartPrayer.onclick = (e) => {
-        this.handleStartPrayerRequest();
+        if (typeof triggerStartPrayerSafely === "function") {
+          triggerStartPrayerSafely(e);
+        } else {
+          this.handleStartPrayerRequest();
+        }
       };
     }
 
@@ -7002,6 +7039,9 @@ showCrucifixKissOverlay(onComplete) {
     }
     if (this.dom.btnPrepConfirmStart) {
       this.dom.btnPrepConfirmStart.onclick = () => {
+        const now = Date.now();
+        if (window.__lastPrepConfirmTs && (now - window.__lastPrepConfirmTs) < 450) return;
+        window.__lastPrepConfirmTs = now;
         const mode = this.prepSelectedMode || this.settings.prayerMode || "physical";
         this.setPrayerMode(mode);
         const inputIntention = this.dom.inputPrepIntention || document.getElementById("inputPrepIntention");
@@ -7040,22 +7080,22 @@ showCrucifixKissOverlay(onComplete) {
     }
 
     if (this.dom.btnResumeConfirmContinue) {
-      this.dom.btnResumeConfirmContinue.addEventListener("click", () => {
+      this.dom.btnResumeConfirmContinue.onclick = () => {
         const mode = this.resumeSelectedMode || this.settings.prayerMode || "physical";
         this.closeModals();
         this.continuePrayer(mode);
-      });
+      };
     }
     if (this.dom.btnResumeConfirmRestart) {
-      this.dom.btnResumeConfirmRestart.addEventListener("click", () => {
+      this.dom.btnResumeConfirmRestart.onclick = () => {
         this.closeModals();
-        this.startPrayer(true);
-      });
+        this.startPrayer(false);
+      };
     }
     if (this.dom.btnResumeConfirmCancel) {
-      this.dom.btnResumeConfirmCancel.addEventListener("click", () => {
+      this.dom.btnResumeConfirmCancel.onclick = () => {
         this.closeModals();
-      });
+      };
     }
 
     // 0-4-3) 진행 방식 선택 토글 이벤트 (실물 묵주 vs 터치 카운트)
@@ -7870,7 +7910,7 @@ if (this.dom.btnYeondoBackToIntro) {
   }
 
   closeModals() {
-    document.querySelectorAll(".modal-backdrop").forEach(m => {
+    document.querySelectorAll(".modal-backdrop, .completion-modal").forEach(m => {
       m.classList.remove("show");
       m.style.setProperty("display", "none", "important");
     });
@@ -9458,7 +9498,7 @@ function toggleGlobalLanguage() {
 }
 
 function closeAllModalsDirect() {
-  document.querySelectorAll(".modal-backdrop").forEach(function(m) {
+  document.querySelectorAll(".modal-backdrop, .completion-modal").forEach(function(m) {
     m.classList.remove("show");
     m.style.setProperty("display", "none", "important");
   });
@@ -9548,6 +9588,24 @@ function forceShowModalDirect(el) {
   }
 }
 
+function triggerStartPrayerSafely(e) {
+  try {
+    var now = Date.now();
+    if (window.__lastStartPrayerTriggerTs && (now - window.__lastStartPrayerTriggerTs) < 400) {
+      return;
+    }
+    window.__lastStartPrayerTriggerTs = now;
+    if (window.rosaryApp && typeof window.rosaryApp.handleStartPrayerRequest === "function") {
+      window.rosaryApp.handleStartPrayerRequest();
+    } else {
+      directStartPrayerAction();
+    }
+  } catch (err) {
+    console.error("triggerStartPrayerSafely error:", err);
+    directStartPrayerAction();
+  }
+}
+
 function directStartPrayerAction() {
   try {
     window.__userModalOpened = true;
@@ -9605,6 +9663,9 @@ function directStartPrayerAction() {
 
 function directConfirmPrepStart() {
   try {
+    var now = Date.now();
+    if (window.__lastPrepConfirmTs && (now - window.__lastPrepConfirmTs) < 450) return;
+    window.__lastPrepConfirmTs = now;
     var inputIntention = document.getElementById("inputPrepIntention");
     if (inputIntention) {
       var val = (inputIntention.value || "").trim();
@@ -9986,8 +10047,47 @@ function directGoHome() {
 
 
 <script>
-// [바텀시트 내부 터치/포커스 격리] 시트 내부를 누를 때 백드롭 닫기나 포커스 해제 방지
+// [바텀시트 내부 터치/포커스 격리 & 대형 모바일(S26 Ultra 등) 시작 버튼 미세 드래그 터치 보정]
 document.addEventListener('DOMContentLoaded', function() {
+  function attachReliableTap(el, actionFn) {
+    if (!el) return;
+    var sx = 0, sy = 0, st = 0, active = false;
+    el.addEventListener('touchstart', function(e) {
+      if (!e.touches || e.touches.length !== 1) return;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      st = Date.now();
+      active = true;
+    }, { passive: true });
+    el.addEventListener('touchend', function(e) {
+      if (!active) return;
+      active = false;
+      var t = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : null;
+      if (!t) return;
+      var dx = Math.abs(t.clientX - sx);
+      var dy = Math.abs(t.clientY - sy);
+      if (dx < 24 && dy < 24 && (Date.now() - st) < 800) {
+        actionFn(e);
+      }
+    }, { passive: true });
+    el.addEventListener('touchcancel', function() {
+      active = false;
+    }, { passive: true });
+  }
+
+  attachReliableTap(document.getElementById('btnStartPrayer'), function(e) {
+    triggerStartPrayerSafely(e);
+  });
+
+  attachReliableTap(document.getElementById('btnPrepConfirmStart'), function() {
+    var btn = document.getElementById('btnPrepConfirmStart');
+    if (btn && typeof btn.onclick === 'function') {
+      btn.onclick();
+    } else {
+      directConfirmPrepStart();
+    }
+  });
+
   document.querySelectorAll('.bottom-sheet').forEach(function(sheet) {
     sheet.addEventListener('click', function(e) {
       e.stopPropagation();
