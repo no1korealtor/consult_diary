@@ -398,7 +398,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         const COMMON_QUIZ_PAUSE_UNTIL = '2026-12-16'; // 기말고사 종료일까지 같은 학교 학생(아람·친구) 상식 퀴즈 일시 중지 (12/17 자동 재개)
 
         function isExamEligibleStudent() {
-            return userNickname === '아람' || userNickname === '친구';
+            return userNickname === '아람' || userNickname === '친구' || userNickname === '희진';
         }
 
         function isExamRewardEnabled() {
@@ -406,13 +406,14 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         function isCommonQuizPausedForExam() {
-            if (!isExamEligibleStudent()) return false;
+            // 기말 집중 기간(12/16까지) 상식 퀴즈 일시 중지는 아람·친구 계정만 적용 (희진이는 상식 퀴즈 유지)
+            if (userNickname !== '아람' && userNickname !== '친구') return false;
             const todayStr = getLocalDateStr(new Date());
             return todayStr <= COMMON_QUIZ_PAUSE_UNTIL;
         }
 
         function switchMainTab(tab) {
-            // 같은 학교 학생(아람, 친구) 외 계정(희진, 아빠, 희진부모 등)은 기말고사 탭 접근 불가
+            // 학생 계정(아람, 친구, 희진) 외 계정(아빠, 희진부모 등)은 기말고사 탭 접근 불가
             if (tab === 'exam' && !isExamEligibleStudent()) {
                 tab = 'study';
             }
@@ -441,7 +442,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             const habitContainer = document.getElementById('habit-container');
             const historyContainer = document.getElementById('history-container');
 
-            // 기말고사 대비 탭 버튼은 같은 학교 학생('아람', '친구')에서만 노출
+            // 기말고사 대비 탭 버튼은 학생 계정('아람', '친구', '희진')에서 노출
             if (btnExam) {
                 btnExam.style.display = isExamEligibleStudent() ? '' : 'none';
             }
@@ -463,10 +464,10 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 }
                 return;
             } else if (userNickname === '희진') {
-                // 희진(학생) 계정: 상식 및 오늘의 복습 제공, 생활코칭 및 기말고사 탭 숨김
+                // 희진(학생) 계정: 상식 + 기말고사 대비 + 오늘의 복습 제공, 아람이 생활코칭 탭만 숨김
                 if (mainModeNav) mainModeNav.style.display = '';
                 if (btnLife) btnLife.style.display = 'none';
-                if (btnExam) btnExam.style.display = 'none';
+                if (btnExam) btnExam.style.display = '';
             } else if (userNickname === '친구') {
                 // 친구(같은 학교 학생) 계정: 기말고사 대비 + 오늘의 복습 제공, 아람이 생활·출결 탭 완전 숨김
                 if (mainModeNav) mainModeNav.style.display = '';
@@ -536,7 +537,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 document.getElementById('date-stats-text').innerText = `${dateStr} | 희진이 학부모 모드`;
             } else if (userNickname === '희진') {
                 habitNavBtn = '';
-                document.getElementById('date-stats-text').innerText = `${dateStr} | 희진이 상식 퀴즈 모드`;
+                document.getElementById('date-stats-text').innerText = `${dateStr} | 희진이 퀴즈 & 기말 대비 모드 📚`;
             } else if (userNickname === '친구') {
                 habitNavBtn = '';
                 document.getElementById('date-stats-text').innerText = `${dateStr} | 기말고사 함께 공부 모드 📚`;
@@ -5334,7 +5335,7 @@ async function insertStudyLog(subject, content, detail) {
             if (userNickname === '희진부모') {
                 renderHeejinParentView(container);
             } else if (userNickname === '희진') {
-                container.innerHTML = `<div style="text-align:center; padding:30px; font-family:'Jua', sans-serif; color:#64748b;">희진이는 상식 퀴즈 풀이 전용 모드입니다. 😊</div>`;
+                container.innerHTML = `<div style="text-align:center; padding:30px; font-family:'Jua', sans-serif; color:#64748b;">희진이는 상식 퀴즈 · 기말고사 대비 전용 모드입니다. 😊</div>`;
             } else if (userNickname === '친구') {
                 container.innerHTML = '';
                 container.style.display = 'none';
@@ -5350,8 +5351,8 @@ async function insertStudyLog(subject, content, detail) {
             container.innerHTML = `
                 <div class="habit-content-card" style="margin-bottom:18px;">
                     <div class="habit-header">
-                        <div class="habit-title">👩‍👧 희진이 상식 퀴즈 &amp; 학습 관리</div>
-                        <div class="habit-subtitle">희진이가 푼 퀴즈 정오답 현황 및 AI 취약점 분석 리포트입니다. 💖</div>
+                        <div class="habit-title">👩‍👧 희진이 퀴즈 &amp; 기말 학습 관리</div>
+                        <div class="habit-subtitle">희진이가 푼 상식·기말고사 퀴즈 정오답 현황 및 AI 취약점 분석 리포트입니다. 💖</div>
                     </div>
                     <!-- 📊 희진이 퀴즈 풀이 &amp; 오답 리포트 -->
                     ${generateQuizReportHtml()}
