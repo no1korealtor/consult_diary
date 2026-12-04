@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="icons/rosary-gold-192.png?v=50">
   <link rel="apple-touch-icon" sizes="512x512" href="icons/rosary-gold-512.png?v=50">
   <link rel="manifest" href="rosary-manifest.json?v=50">
-  <link rel="stylesheet" href="./rosary.css?v=107">
+  <link rel="stylesheet" href="./rosary.css?v=108">
 </head>
 <body>
 
@@ -147,10 +147,16 @@
 
   
 <script>
-// [시작 시 화면 가림 방지 & 실제 가시 뷰포트 높이 동기화 (S26 Ultra 등 Android Edge-to-Edge 하단 바 겹침 원천 차단)]
+// [시작 시 화면 가림 방지 & 실제 가시 뷰포트 높이 동기화 (기종별 Edge-to-Edge / 키보드 / 줌 안전 대응)]
 (function() {
   function syncRealViewportHeight() {
     try {
+      var active = document.activeElement;
+      var isTextInputFocused = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
+      if (isTextInputFocused) return;
+      if (window.visualViewport && typeof window.visualViewport.scale === 'number' && window.visualViewport.scale > 1.05) {
+        return;
+      }
       var h = window.innerHeight || document.documentElement.clientHeight || 0;
       if (window.visualViewport && window.visualViewport.height > 0) {
         h = Math.min(h || window.visualViewport.height, window.visualViewport.height);
@@ -180,8 +186,15 @@
     hideAllModalsOnStart();
   });
   window.addEventListener('resize', syncRealViewportHeight);
-  window.addEventListener('orientationchange', function() {
+  window.addEventListener('pageshow', syncRealViewportHeight);
+  document.addEventListener('visibilitychange', function() {
+    if (!document.hidden) setTimeout(syncRealViewportHeight, 60);
+  });
+  document.addEventListener('focusout', function() {
     setTimeout(syncRealViewportHeight, 120);
+  });
+  window.addEventListener('orientationchange', function() {
+    setTimeout(syncRealViewportHeight, 150);
   });
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncRealViewportHeight);
@@ -834,7 +847,7 @@
           </button>
 
           <!-- 3순위: 취소 (닫기) -->
-          <button type="button" id="btnResumeConfirmCancel" class="action-pill-btn" onclick="closeAllModalsDirect();" style="width: 100%; min-height: 44px; padding: 8px 16px; font-size: 0.9rem; color: var(--text-muted); background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; margin-top: 4px; cursor: pointer;">
+          <button type="button" id="btnResumeConfirmCancel" class="action-pill-btn" onclick="closeModalsFromUserAction();" style="width: 100%; min-height: 44px; padding: 8px 16px; font-size: 0.9rem; color: var(--text-muted); background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; margin-top: 4px; cursor: pointer;">
             취소
           </button>
         </div>
@@ -933,7 +946,7 @@
           <button type="button" id="btnPrepConfirmStart" class="action-pill-btn gold" onclick="directConfirmPrepStart();" style="width: 100%; min-height: 56px; padding: 12px 16px; font-size: 1.05rem; font-weight: 800; border-radius: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 16px rgba(243, 198, 105, 0.35); border: 2px solid rgba(243, 198, 105, 0.75); cursor: pointer;">
             <span style="font-size: 1.25rem;">✝️</span> <span>이 지향으로 기도 시작하기</span>
           </button>
-          <button type="button" id="btnPrepCancel" class="action-pill-btn" onclick="closeAllModalsDirect();" style="width: 100%; min-height: 42px; padding: 8px 16px; font-size: 0.88rem; color: var(--text-muted); background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; cursor: pointer;">
+          <button type="button" id="btnPrepCancel" class="action-pill-btn" onclick="closeModalsFromUserAction();" style="width: 100%; min-height: 42px; padding: 8px 16px; font-size: 0.88rem; color: var(--text-muted); background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; cursor: pointer;">
             취소
           </button>
         </div>
@@ -4589,6 +4602,7 @@ showCrucifixKissOverlay(onComplete) {
     overlay.classList.add("show");
 
     let isHandled = false;
+    const overlayOpenedAt = Date.now();
 
     const finishOverlay = (e) => {
       if (isHandled) return;
@@ -4640,15 +4654,17 @@ showCrucifixKissOverlay(onComplete) {
       }, 350);
     };
 
-    // 타겟 또는 오버레이 전체 터치 시 발동
+    // 타겟 또는 오버레이 전체 터치 시 발동 (표시 직후 300ms 이내 오작동/버블링 클릭 무시)
     const clickHandler = (e) => {
       e.stopPropagation();
+      if (Date.now() - overlayOpenedAt < 300) return;
       finishOverlay(e);
       cleanup();
     };
 
     const skipHandler = (e) => {
       e.stopPropagation();
+      if (Date.now() - overlayOpenedAt < 300) return;
       if (isHandled) return;
       isHandled = true;
       overlay.classList.remove("show");
@@ -4673,12 +4689,12 @@ showCrucifixKissOverlay(onComplete) {
     };
 
     if (this.dom.crucifixKissTarget) {
-      this.dom.crucifixKissTarget.addEventListener("click", clickHandler, { once: true });
+      this.dom.crucifixKissTarget.addEventListener("click", clickHandler);
     }
-    overlay.addEventListener("click", clickHandler, { once: true });
+    overlay.addEventListener("click", clickHandler);
 
     if (this.dom.btnCrucifixSkip) {
-      this.dom.btnCrucifixSkip.addEventListener("click", skipHandler, { once: true });
+      this.dom.btnCrucifixSkip.addEventListener("click", skipHandler);
     }
   }
 
@@ -7074,9 +7090,9 @@ showCrucifixKissOverlay(onComplete) {
       };
     }
     if (this.dom.btnPrepCancel) {
-      this.dom.btnPrepCancel.addEventListener("click", () => {
-        this.closeModals();
-      });
+      this.dom.btnPrepCancel.onclick = () => {
+        closeModalsFromUserAction();
+      };
     }
 
     if (this.dom.btnResumeConfirmContinue) {
@@ -7094,7 +7110,7 @@ showCrucifixKissOverlay(onComplete) {
     }
     if (this.dom.btnResumeConfirmCancel) {
       this.dom.btnResumeConfirmCancel.onclick = () => {
-        this.closeModals();
+        closeModalsFromUserAction();
       };
     }
 
@@ -7427,11 +7443,11 @@ if (this.dom.btnYeondoBackToIntro) {
       });
     }
 
-    // 6) 모달 닫기
+    // 6) 모달 닫기 (모달이 열린 직후 350ms 이내 지연/오작동 클릭 무시)
     document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
       backdrop.addEventListener("click", (e) => {
         if (e.target === backdrop) {
-          this.closeModals();
+          closeModalsFromUserAction();
         }
       });
     });
@@ -7896,6 +7912,7 @@ if (this.dom.btnYeondoBackToIntro) {
   openModal(modal) {
     if (modal) {
       window.__userModalOpened = true;
+      window.__lastModalOpenedTs = Date.now();
       modal.classList.add("show");
       modal.style.setProperty("display", "flex", "important");
       modal.style.setProperty("visibility", "visible", "important");
@@ -7937,7 +7954,7 @@ if (this.dom.btnYeondoBackToIntro) {
     }
 
     if (this.dom.completionModal) {
-      this.dom.completionModal.classList.add("show");
+      this.openModal(this.dom.completionModal);
     }
     this.clearProgress();
   }
@@ -9504,6 +9521,18 @@ function closeAllModalsDirect() {
   });
 }
 
+function closeModalsFromUserAction() {
+  var openedAt = window.__lastModalOpenedTs || 0;
+  if (openedAt && (Date.now() - openedAt) < 350) {
+    return;
+  }
+  if (window.rosaryApp && typeof window.rosaryApp.closeModals === "function") {
+    window.rosaryApp.closeModals();
+  } else {
+    closeAllModalsDirect();
+  }
+}
+
 function directOpenTracker() {
   try {
     closeAllModalsDirect();
@@ -9523,6 +9552,8 @@ function directOpenTracker() {
     }
     var m = document.getElementById('trackerModal');
     if (m) {
+      window.__userModalOpened = true;
+      window.__lastModalOpenedTs = Date.now();
       m.classList.add('show');
       m.style.setProperty('display', 'flex', 'important');
       m.style.setProperty('opacity', '1', 'important');
@@ -9547,6 +9578,8 @@ function directOpenSettings() {
     closeAllModalsDirect();
     var m = document.getElementById('settingsModal');
     if (m) {
+      window.__userModalOpened = true;
+      window.__lastModalOpenedTs = Date.now();
       m.classList.add('show');
       m.style.setProperty('display', 'flex', 'important');
       m.style.setProperty('opacity', '1', 'important');
@@ -9573,6 +9606,7 @@ function directCloseSettings() {
 function forceShowModalDirect(el) {
   if (!el) return;
   window.__userModalOpened = true;
+  window.__lastModalOpenedTs = Date.now();
   el.classList.add("show");
   el.style.setProperty("display", "flex", "important");
   el.style.setProperty("visibility", "visible", "important");
@@ -9710,6 +9744,8 @@ function openLiturgicalColorModalDirect() {
     closeAllModalsDirect();
     var m = document.getElementById("liturgicalColorModal");
     if (m) {
+      window.__userModalOpened = true;
+      window.__lastModalOpenedTs = Date.now();
       m.classList.add("show");
       m.style.setProperty("display", "flex", "important");
       m.style.setProperty("opacity", "1", "important");
@@ -9809,6 +9845,8 @@ function openViaCrucisStationModal() {
   try {
     var m = document.getElementById("viaCrucisStationModal");
     if (m) {
+      window.__userModalOpened = true;
+      window.__lastModalOpenedTs = Date.now();
       m.classList.add("show");
       m.style.setProperty("display", "flex", "important");
       m.style.setProperty("visibility", "visible", "important");
@@ -9927,6 +9965,8 @@ function openWydModal() {
   try {
     var modal = document.getElementById("wydModal");
     if (modal) {
+      window.__userModalOpened = true;
+      window.__lastModalOpenedTs = Date.now();
       modal.classList.add("show");
       modal.style.setProperty("display", "flex", "important");
       modal.style.setProperty("z-index", "1200", "important");
@@ -10047,47 +10087,9 @@ function directGoHome() {
 
 
 <script>
-// [바텀시트 내부 터치/포커스 격리 & 대형 모바일(S26 Ultra 등) 시작 버튼 미세 드래그 터치 보정]
+// [바텀시트 내부 터치/포커스 격리] 시트 내부 클릭이 백드롭 닫기로 전파되지 않도록 보호
+// (btnStartPrayer / btnPrepConfirmStart는 고스트 클릭 방지를 위해 웹 표준 단일 click 이벤트만 사용)
 document.addEventListener('DOMContentLoaded', function() {
-  function attachReliableTap(el, actionFn) {
-    if (!el) return;
-    var sx = 0, sy = 0, st = 0, active = false;
-    el.addEventListener('touchstart', function(e) {
-      if (!e.touches || e.touches.length !== 1) return;
-      sx = e.touches[0].clientX;
-      sy = e.touches[0].clientY;
-      st = Date.now();
-      active = true;
-    }, { passive: true });
-    el.addEventListener('touchend', function(e) {
-      if (!active) return;
-      active = false;
-      var t = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : null;
-      if (!t) return;
-      var dx = Math.abs(t.clientX - sx);
-      var dy = Math.abs(t.clientY - sy);
-      if (dx < 24 && dy < 24 && (Date.now() - st) < 800) {
-        actionFn(e);
-      }
-    }, { passive: true });
-    el.addEventListener('touchcancel', function() {
-      active = false;
-    }, { passive: true });
-  }
-
-  attachReliableTap(document.getElementById('btnStartPrayer'), function(e) {
-    triggerStartPrayerSafely(e);
-  });
-
-  attachReliableTap(document.getElementById('btnPrepConfirmStart'), function() {
-    var btn = document.getElementById('btnPrepConfirmStart');
-    if (btn && typeof btn.onclick === 'function') {
-      btn.onclick();
-    } else {
-      directConfirmPrepStart();
-    }
-  });
-
   document.querySelectorAll('.bottom-sheet').forEach(function(sheet) {
     sheet.addEventListener('click', function(e) {
       e.stopPropagation();
