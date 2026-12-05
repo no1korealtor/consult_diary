@@ -17,6 +17,328 @@
   <link rel="apple-touch-icon" sizes="512x512" href="icons/rosary-gold-512.png?v=50">
   <link rel="manifest" href="rosary-manifest.json?v=50">
   <link rel="stylesheet" href="./rosary.css?v=108">
+  <style id="driveModeStyles">
+    /* ==========================================
+       🚗 드라이브 모드 (운전 안전 · 아멘 음성 진행)
+       ========================================== */
+    .drive-mode-btn-option {
+      width: 100%;
+      margin-top: 6px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1.5px solid rgba(56, 189, 248, 0.35);
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.12) 0%, rgba(15, 23, 42, 0.72) 100%);
+      color: #E0F2FE;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      transition: all 0.2s ease;
+      box-sizing: border-box;
+    }
+    .drive-mode-btn-option.active {
+      border-color: #F3C669 !important;
+      background: linear-gradient(135deg, rgba(243, 198, 105, 0.24) 0%, rgba(14, 165, 233, 0.2) 100%) !important;
+      color: #FFFBEB !important;
+      box-shadow: 0 0 0 1px rgba(243, 198, 105, 0.45), 0 4px 14px rgba(243, 198, 105, 0.2);
+    }
+    .drive-mode-pill-badge {
+      font-size: 0.66rem;
+      font-weight: 800;
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.22);
+      color: #7DD3FC;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .drive-mode-btn-option.active .drive-mode-pill-badge {
+      background: rgba(243, 198, 105, 0.28);
+      color: #FDE68A;
+    }
+
+    /* 드라이브 전용 초단순 블랙 화면 (방식 B) */
+    .drive-mode-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 12000;
+      background: #04060A;
+      color: #F8FAFC;
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: env(safe-area-inset-top, 12px) 16px env(safe-area-inset-bottom, 16px);
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+      transition: box-shadow 0.28s ease;
+    }
+    .drive-mode-overlay.active {
+      display: flex !important;
+    }
+    .drive-mode-overlay.amen-flash {
+      box-shadow: inset 0 0 0 5px #F3C669, inset 0 0 65px rgba(243, 198, 105, 0.35);
+    }
+
+    .drive-top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 2px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      flex-shrink: 0;
+    }
+    .drive-live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.84rem;
+      font-weight: 800;
+      color: #FDE68A;
+      background: rgba(243, 198, 105, 0.12);
+      border: 1px solid rgba(243, 198, 105, 0.35);
+      padding: 5px 11px;
+      border-radius: 999px;
+    }
+    .drive-top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .drive-top-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #E2E8F0;
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 7px 11px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .drive-top-btn.exit {
+      color: #FCA5A5;
+      border-color: rgba(248, 113, 113, 0.3);
+      background: rgba(239, 68, 68, 0.1);
+    }
+
+    /* 중앙 초대형 터치 영역 */
+    .drive-tap-zone {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 12px 8px;
+      cursor: pointer;
+      position: relative;
+      min-height: 0;
+    }
+    .drive-mystery-label {
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: #F3C669;
+      letter-spacing: -0.01em;
+      margin-bottom: 6px;
+    }
+    .drive-meditation-line {
+      font-size: 0.96rem;
+      font-weight: 600;
+      color: #CBD5E1;
+      max-width: 340px;
+      line-height: 1.45;
+      word-break: keep-all;
+      margin-bottom: 18px;
+      min-height: 1.4em;
+    }
+    .drive-prayer-title {
+      font-size: 1.85rem;
+      font-weight: 900;
+      color: #FFFFFF;
+      letter-spacing: -0.02em;
+      margin-bottom: 10px;
+      word-break: keep-all;
+      line-height: 1.25;
+    }
+    .drive-big-count {
+      font-size: 4.6rem;
+      font-weight: 900;
+      line-height: 1;
+      color: #FDE68A;
+      letter-spacing: -0.03em;
+      margin: 4px 0 14px;
+      text-shadow: 0 0 28px rgba(243, 198, 105, 0.35);
+    }
+    .drive-big-count .denom {
+      font-size: 2.1rem;
+      color: rgba(248, 250, 252, 0.42);
+      font-weight: 700;
+      margin-left: 4px;
+    }
+    .drive-dots-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    .drive-bead-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1.5px solid rgba(255, 255, 255, 0.2);
+      transition: all 0.22s ease;
+    }
+    .drive-bead-dot.done {
+      background: rgba(243, 198, 105, 0.55);
+      border-color: #F3C669;
+    }
+    .drive-bead-dot.current {
+      width: 18px;
+      height: 18px;
+      background: #FDE047;
+      border-color: #FFFBEB;
+      box-shadow: 0 0 14px rgba(253, 224, 71, 0.85);
+    }
+    .drive-hint-snippet {
+      font-size: 0.92rem;
+      color: rgba(226, 232, 240, 0.78);
+      max-width: 330px;
+      line-height: 1.5;
+      word-break: keep-all;
+      margin-bottom: 18px;
+      padding: 0 8px;
+    }
+
+    /* 아멘 음성 안내 & 마이크 상태 배지 */
+    .drive-voice-card {
+      width: 100%;
+      max-width: 360px;
+      border-radius: 18px;
+      padding: 14px 16px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1.5px solid rgba(255, 255, 255, 0.14);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.25s ease;
+    }
+    .drive-voice-card.listening {
+      border-color: rgba(52, 211, 153, 0.55);
+      background: rgba(16, 185, 129, 0.1);
+    }
+    .drive-voice-card.speaking {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(14, 165, 233, 0.12);
+    }
+    .drive-voice-card.triggered {
+      border-color: #F3C669;
+      background: rgba(243, 198, 105, 0.22);
+    }
+    .drive-voice-main {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      font-size: 0.98rem;
+      font-weight: 800;
+      color: #F8FAFC;
+      word-break: keep-all;
+    }
+    .drive-mic-pulse {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #64748B;
+      flex-shrink: 0;
+    }
+    .drive-voice-card.listening .drive-mic-pulse {
+      background: #34D399;
+      box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7);
+      animation: driveMicPulseAnim 1.5s infinite;
+    }
+    .drive-voice-card.speaking .drive-mic-pulse {
+      background: #38BDF8;
+      box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.7);
+      animation: driveMicPulseAnim 1.1s infinite;
+    }
+    .drive-voice-card.triggered .drive-mic-pulse {
+      background: #FDE047;
+    }
+    @keyframes driveMicPulseAnim {
+      0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7); }
+      70% { box-shadow: 0 0 0 11px rgba(52, 211, 153, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+    }
+    .drive-voice-sub {
+      font-size: 0.78rem;
+      color: #94A3B8;
+      word-break: keep-all;
+      line-height: 1.35;
+    }
+    .drive-heard-text {
+      font-size: 0.74rem;
+      color: #7DD3FC;
+      min-height: 1.1em;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .drive-tap-backup-hint {
+      margin-top: 12px;
+      font-size: 0.76rem;
+      color: rgba(148, 163, 184, 0.72);
+    }
+
+    /* 하단 3버튼 컨트롤 */
+    .drive-bottom-bar {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr 1.25fr;
+      gap: 10px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      flex-shrink: 0;
+    }
+    .drive-ctrl-btn {
+      min-height: 54px;
+      border-radius: 14px;
+      border: 1.5px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.07);
+      color: #F1F5F9;
+      font-size: 0.86rem;
+      font-weight: 800;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 6px 8px;
+    }
+    .drive-ctrl-btn.on {
+      border-color: rgba(52, 211, 153, 0.55);
+      background: rgba(16, 185, 129, 0.16);
+      color: #A7F3D0;
+    }
+    .drive-ctrl-btn.tts-on {
+      border-color: rgba(243, 198, 105, 0.55);
+      background: rgba(243, 198, 105, 0.15);
+      color: #FDE68A;
+    }
+    .drive-ctrl-btn small {
+      font-size: 0.66rem;
+      font-weight: 600;
+      opacity: 0.85;
+    }
+  </style>
 </head>
 <body>
 
@@ -541,6 +863,9 @@
         </div>
 
         <div class="header-actions">
+          <button id="btnPrayerDriveQuick" class="icon-btn" onclick="if(window.rosaryApp){window.rosaryApp.setPrayerMode('drive');}" aria-label="드라이브 모드 전환" title="🚗 드라이브 모드 ('아멘' 음성 진행)">
+            <span style="font-size: 1.05rem;">🚗</span>
+          </button>
           <button id="btnPrayerBgmToggle" class="icon-btn" onclick="if(window.rosaryApp){window.rosaryApp.toggleBgm();}else{directToggleBgm();}" aria-label="배경음악 토글" title="은은한 성당 배경음악 (BGM)">
             <span id="btnPrayerBgmIcon" style="font-size: 1.05rem;">🎵</span>
           </button>
@@ -657,6 +982,56 @@
           <span>다음 기도</span> ❯
         </button>
       </footer>
+
+      <!-- 6. 🚗 드라이브 전용 초단순 블랙 화면 (방식 B: 아멘 음성 진행 + 스마트 낭독) -->
+      <div id="driveModeOverlay" class="drive-mode-overlay" aria-label="드라이브 모드 기도 화면">
+        <div class="drive-top-bar">
+          <div class="drive-live-badge">
+            <span>🚗</span>
+            <span id="driveModeHeaderLabel">드라이브 모드</span>
+          </div>
+          <div class="drive-top-actions">
+            <button type="button" id="btnDriveSwitchNormal" class="drive-top-btn">📖 일반 화면</button>
+            <button type="button" id="btnDriveExit" class="drive-top-btn exit">✕ 나가기</button>
+          </div>
+        </div>
+
+        <div id="driveTapZone" class="drive-tap-zone" role="button" tabindex="0" aria-label="다음 기도로 넘어가기">
+          <div id="driveMysteryLabel" class="drive-mystery-label">환희의 신비 · 제1단</div>
+          <div id="driveMeditationLine" class="drive-meditation-line"></div>
+
+          <div id="drivePrayerTitle" class="drive-prayer-title">사도신경</div>
+          <div id="driveBigCount" class="drive-big-count" style="display: none;">1<span class="denom">/ 10</span></div>
+          <div id="driveDotsRow" class="drive-dots-row" style="display: none;"></div>
+          <div id="driveHintSnippet" class="drive-hint-snippet"></div>
+
+          <div id="driveVoiceCard" class="drive-voice-card listening">
+            <div class="drive-voice-main">
+              <span class="drive-mic-pulse"></span>
+              <span id="driveVoiceStatusText">"아멘"이라고 말하면 다음으로 넘어갑니다</span>
+            </div>
+            <div id="driveVoiceSubText" class="drive-voice-sub">어려운 기도와 각 단 첫 성모송은 한 번씩 읽어드립니다</div>
+            <div id="driveHeardText" class="drive-heard-text"></div>
+          </div>
+
+          <div class="drive-tap-backup-hint">소음이 클 때는 화면 중앙을 톡 쳐도 넘어갑니다 · 전방을 주시하세요</div>
+        </div>
+
+        <div class="drive-bottom-bar">
+          <button type="button" id="btnDrivePrev" class="drive-ctrl-btn">
+            <span>❮ 이전</span>
+            <small>한 칸 뒤로</small>
+          </button>
+          <button type="button" id="btnDriveTtsToggle" class="drive-ctrl-btn tts-on">
+            <span id="driveTtsBtnLabel">🔊 낭독 켜짐</span>
+            <small id="driveTtsBtnSub">각 단 1회 · 다시듣기</small>
+          </button>
+          <button type="button" id="btnDriveMicToggle" class="drive-ctrl-btn on">
+            <span id="driveMicBtnLabel">🎤 음성 켜짐</span>
+            <small id="driveMicBtnSub">"아멘" 대기 중</small>
+          </button>
+        </div>
+      </div>
     </section>
 
     <!-- ==============================================
@@ -820,7 +1195,7 @@
           <div id="resumeConfirmStep" style="font-size: 0.82rem; color: var(--text-secondary);">제1단 · 성모송 3/10</div>
         </div>
 
-        <!-- 이어하기 묵주 상태 선택 (실물 묵주 vs 터치 모드 전환) -->
+        <!-- 이어하기 묵주 상태 선택 (실물 묵주 vs 터치 vs 드라이브 모드 전환) -->
         <div id="resumeModeSelectorBox" style="margin-bottom: 16px; text-align: left;">
           <div style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 6px; font-weight: 600;">
             이어할 기도 방식 선택:
@@ -833,6 +1208,13 @@
               <span>📱 묵주 없음 (터치)</span>
             </button>
           </div>
+          <button type="button" id="btnResumeModeDrive" class="drive-mode-btn-option">
+            <div>
+              <div style="font-size: 0.84rem; font-weight: 800; line-height: 1.25;">🚗 드라이브 모드 (음성)</div>
+              <small style="display: block; font-size: 0.7rem; opacity: 0.82; margin-top: 2px;">"아멘"으로 자동 카운팅 · 각 단 1회 스마트 낭독</small>
+            </div>
+            <span class="drive-mode-pill-badge">운전 안전</span>
+          </button>
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 14px; margin-top: 6px;">
@@ -887,11 +1269,11 @@
           </p>
         </div>
 
-        <!-- 1. 실물 묵주 소지 여부 선택 카드 (필수 확인) -->
+        <!-- 1. 기도 방식 선택 카드 (실물 묵주 / 화면 터치 / 드라이브 음성) -->
         <div style="background: rgba(243, 198, 105, 0.08); border: 1.5px solid rgba(243, 198, 105, 0.35); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px;">
           <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
             <span style="font-size: 0.86rem; font-weight: 800; color: var(--gold-light); display: flex; align-items: center; gap: 5px;">
-              <span>📿</span> <span>손에 실물 묵주가 있으신가요?</span>
+              <span>📿</span> <span>어떻게 기도하시겠어요?</span>
             </span>
             <span style="font-size: 0.7rem; color: var(--gold-primary); background: rgba(243,198,105,0.18); padding: 2px 6px; border-radius: 8px; font-weight: 700;">방식 선택</span>
           </div>
@@ -906,6 +1288,14 @@
               <small style="display: block; font-size: 0.68rem; opacity: 0.85; margin-top: 3px; line-height: 1.2;">화면 알 하나씩 카운트</small>
             </button>
           </div>
+
+          <button type="button" id="btnPrepModeDrive" class="drive-mode-btn-option" style="margin-top: 8px;">
+            <div>
+              <div style="font-size: 0.88rem; font-weight: 800; line-height: 1.3;">🚗 드라이브 모드 (음성 "아멘" 진행)</div>
+              <small style="display: block; font-size: 0.7rem; opacity: 0.86; margin-top: 2px; line-height: 1.3;">묵주 없이 "아멘"으로 자동 카운팅 · 중복 없는 1회 낭독</small>
+            </div>
+            <span class="drive-mode-pill-badge">운전 안전</span>
+          </button>
         </div>
 
         <!-- 2. 오늘 바칠 기도 지향을 담는 공간 (마음에 담는 공간 & 공동체 함께 기도) -->
@@ -1103,9 +1493,10 @@
               <div class="setting-label">📿 묵주기도 진행 방식</div>
               <small style="color: var(--text-muted); font-size: 0.74rem;">실물 묵주가 있을 때는 성모송을 매번 누르지 않는 모드를 추천합니다.</small>
             </div>
-            <div style="display: flex; gap: 8px; width: 100%;">
-              <button type="button" id="btnSettingsModePhysical" class="action-pill-btn active" style="flex: 1; height: 38px; font-size: 0.8rem;">📿 실물 묵주 모드</button>
-              <button type="button" id="btnSettingsModeDigital" class="action-pill-btn" style="flex: 1; height: 38px; font-size: 0.8rem;">📱 터치 카운트 모드</button>
+            <div style="display: flex; gap: 6px; width: 100%;">
+              <button type="button" id="btnSettingsModePhysical" class="action-pill-btn active" style="flex: 1; height: 38px; font-size: 0.78rem;">📿 실물 묵주</button>
+              <button type="button" id="btnSettingsModeDigital" class="action-pill-btn" style="flex: 1; height: 38px; font-size: 0.78rem;">📱 터치 카운트</button>
+              <button type="button" id="btnSettingsModeDrive" class="action-pill-btn" style="flex: 1; height: 38px; font-size: 0.78rem;">🚗 드라이브</button>
             </div>
           </div>
 
@@ -3208,6 +3599,20 @@ class RosaryApp {
     // 기도 종류 (성모 묵주기도 'rosary' | 하느님 자비의 기도 'divine_mercy')
     this.currentPrayerType = "rosary";
 
+    // 🚗 드라이브 모드 상태 (음성 "아멘" 감지 + 중복 없는 스마트 낭독)
+    this.driveActive = false;
+    this.driveMicEnabled = true;
+    this.driveTtsEnabled = true;
+    this.driveRecognition = null;
+    this.driveIsSpeaking = false;
+    this.driveLastTriggerTs = 0;
+    this.driveRestartTimer = null;
+    this.driveSpeakWatchdog = null;
+    this.driveWakeLock = null;
+    this.driveMicUnsupported = false;
+    this.driveMicDenied = false;
+    this.driveSpeakSessionId = 0;
+
     // 단계 생성 (기도 종류 & 구원송 & 언어 설정 반영)
     this.steps = this.buildCurrentSteps();
     this.currentIndex = 0;
@@ -3336,6 +3741,7 @@ class RosaryApp {
       btnIntroModeDigital: document.getElementById("btnIntroModeDigital"),
       btnSettingsModePhysical: document.getElementById("btnSettingsModePhysical"),
       btnSettingsModeDigital: document.getElementById("btnSettingsModeDigital"),
+      btnSettingsModeDrive: document.getElementById("btnSettingsModeDrive"),
 
       // 인트로 6. 구원을 비는 기도 (구원송)
       introFatimaCard: document.getElementById("introFatimaCard"),
@@ -3364,6 +3770,7 @@ class RosaryApp {
       prayerPrepModal: document.getElementById("prayerPrepModal"),
       btnPrepModePhysical: document.getElementById("btnPrepModePhysical"),
       btnPrepModeDigital: document.getElementById("btnPrepModeDigital"),
+      btnPrepModeDrive: document.getElementById("btnPrepModeDrive"),
       inputPrepIntention: document.getElementById("inputPrepIntention"),
       btnPrepConfirmStart: document.getElementById("btnPrepConfirmStart"),
       btnPrepCancel: document.getElementById("btnPrepCancel"),
@@ -3380,6 +3787,31 @@ class RosaryApp {
       resumeModeSelectorBox: document.getElementById("resumeModeSelectorBox"),
       btnResumeModePhysical: document.getElementById("btnResumeModePhysical"),
       btnResumeModeDigital: document.getElementById("btnResumeModeDigital"),
+      btnResumeModeDrive: document.getElementById("btnResumeModeDrive"),
+
+      // 🚗 드라이브 모드 전용 화면 요소
+      driveModeOverlay: document.getElementById("driveModeOverlay"),
+      driveModeHeaderLabel: document.getElementById("driveModeHeaderLabel"),
+      btnDriveSwitchNormal: document.getElementById("btnDriveSwitchNormal"),
+      btnDriveExit: document.getElementById("btnDriveExit"),
+      driveTapZone: document.getElementById("driveTapZone"),
+      driveMysteryLabel: document.getElementById("driveMysteryLabel"),
+      driveMeditationLine: document.getElementById("driveMeditationLine"),
+      drivePrayerTitle: document.getElementById("drivePrayerTitle"),
+      driveBigCount: document.getElementById("driveBigCount"),
+      driveDotsRow: document.getElementById("driveDotsRow"),
+      driveHintSnippet: document.getElementById("driveHintSnippet"),
+      driveVoiceCard: document.getElementById("driveVoiceCard"),
+      driveVoiceStatusText: document.getElementById("driveVoiceStatusText"),
+      driveVoiceSubText: document.getElementById("driveVoiceSubText"),
+      driveHeardText: document.getElementById("driveHeardText"),
+      btnDrivePrev: document.getElementById("btnDrivePrev"),
+      btnDriveTtsToggle: document.getElementById("btnDriveTtsToggle"),
+      driveTtsBtnLabel: document.getElementById("driveTtsBtnLabel"),
+      driveTtsBtnSub: document.getElementById("driveTtsBtnSub"),
+      btnDriveMicToggle: document.getElementById("btnDriveMicToggle"),
+      driveMicBtnLabel: document.getElementById("driveMicBtnLabel"),
+      driveMicBtnSub: document.getElementById("driveMicBtnSub"),
 
       // 십자가 친구(親吻) 오버레이
       crucifixKissOverlay: document.getElementById("crucifixKissOverlay"),
@@ -3719,7 +4151,8 @@ class RosaryApp {
   }
 
   setPrayerMode(mode) {
-    if (mode !== "physical" && mode !== "digital") return;
+    if (mode !== "physical" && mode !== "digital" && mode !== "drive") return;
+    const prevMode = this.settings.prayerMode;
     this.settings.prayerMode = mode;
     this.saveSettings();
     this.syncPrayerModeUI();
@@ -3730,11 +4163,19 @@ class RosaryApp {
 
     let newIndex = 0;
     if (curStep) {
-      const found = this.steps.findIndex(s => s.sectionCode === curStep.sectionCode && s.beadType === curStep.beadType && s.beadNumber === curStep.beadNumber);
+      let found = this.steps.findIndex(s => s.sectionCode === curStep.sectionCode && s.beadType === curStep.beadType && s.beadNumber === curStep.beadNumber);
+      if (found === -1) {
+        found = this.steps.findIndex(s => s.sectionCode === curStep.sectionCode && s.beadType === curStep.beadType);
+      }
       newIndex = found !== -1 ? found : Math.min(this.currentIndex, this.steps.length - 1);
     }
     this.renderDecadeProgressPills();
     if (this.currentView === "prayer") {
+      if (mode === "drive") {
+        this.startDriveMode();
+      } else if (prevMode === "drive" || this.driveActive) {
+        this.stopDriveMode();
+      }
       this.goToStep(newIndex, true);
     } else {
       this.currentIndex = newIndex;
@@ -3742,7 +4183,9 @@ class RosaryApp {
   }
 
   syncPrayerModeUI() {
-    const isPhysical = this.settings.prayerMode === "physical";
+    const mode = this.settings.prayerMode || "physical";
+    const isPhysical = mode === "physical";
+    const isDrive = mode === "drive";
     const isEn = this.settings.lang === "en";
 
     // 설명 문구 동적 업데이트
@@ -3751,6 +4194,10 @@ class RosaryApp {
         this.dom.introPrayerModeSub.textContent = isEn
           ? "Holding your physical rosary? Enjoy peaceful decade-by-decade guidance without counting every screen tap."
           : "실물 묵주를 손에 쥐고 기도하실 때 추천합니다. 성모송을 매번 누르지 않고 묵주알에 온전히 집중할 수 있습니다.";
+      } else if (isDrive) {
+        this.dom.introPrayerModeSub.textContent = isEn
+          ? "Hands-free driving mode: say 'Amen' to advance with smart voice reading."
+          : "운전 중 안전한 음성 진행 모드입니다. '아멘' 소리로 자동 카운팅되며 각 단 첫 기도를 읽어드립니다.";
       } else {
         this.dom.introPrayerModeSub.textContent = isEn
           ? "No physical rosary or praying on the go? Count each bead easily on screen one by one."
@@ -3759,21 +4206,14 @@ class RosaryApp {
     }
 
     if (this.dom.btnIntroModePhysical && this.dom.btnIntroModeDigital) {
-      if (isPhysical) {
-        this.dom.btnIntroModePhysical.classList.add("active");
-        this.dom.btnIntroModeDigital.classList.remove("active");
-      } else {
-        this.dom.btnIntroModePhysical.classList.remove("active");
-        this.dom.btnIntroModeDigital.classList.add("active");
-      }
+      this.dom.btnIntroModePhysical.classList.toggle("active", isPhysical);
+      this.dom.btnIntroModeDigital.classList.toggle("active", !isPhysical);
     }
     if (this.dom.btnSettingsModePhysical && this.dom.btnSettingsModeDigital) {
-      if (isPhysical) {
-        this.dom.btnSettingsModePhysical.classList.add("active");
-        this.dom.btnSettingsModeDigital.classList.remove("active");
-      } else {
-        this.dom.btnSettingsModePhysical.classList.remove("active");
-        this.dom.btnSettingsModeDigital.classList.add("active");
+      this.dom.btnSettingsModePhysical.classList.toggle("active", isPhysical);
+      this.dom.btnSettingsModeDigital.classList.toggle("active", mode === "digital");
+      if (this.dom.btnSettingsModeDrive) {
+        this.dom.btnSettingsModeDrive.classList.toggle("active", isDrive);
       }
     }
   }
@@ -4269,6 +4709,7 @@ class RosaryApp {
     this.saveProgress();
     const exitModal = document.getElementById("exitConfirmModal");
     if (exitModal) {
+      exitModal.style.zIndex = "100001";
       exitModal.style.display = "flex";
       void exitModal.offsetWidth;
       exitModal.classList.add("show");
@@ -4313,7 +4754,13 @@ class RosaryApp {
       if (this.dom.prayerBodyScroll) {
         this.dom.prayerBodyScroll.scrollTop = 0;
       }
+      if (this.settings.prayerMode === "drive") {
+        this.startDriveMode();
+      } else {
+        this.stopDriveMode();
+      }
     } else if (viewName === "yeondo") {
+      this.stopDriveMode();
       hideEl(iv);
       hideEl(pv);
       hideEl(vv);
@@ -4323,6 +4770,7 @@ class RosaryApp {
         this.dom.yeondoBodyScroll.scrollTop = 0;
       }
     } else if (viewName === "viaCrucis") {
+      this.stopDriveMode();
       hideEl(iv);
       hideEl(pv);
       hideEl(yv);
@@ -4333,6 +4781,7 @@ class RosaryApp {
         this.dom.viaCrucisBodyScroll.scrollTop = 0;
       }
     } else {
+      this.stopDriveMode();
       hideEl(pv);
       hideEl(yv);
       hideEl(vv);
@@ -4375,21 +4824,16 @@ class RosaryApp {
       const modalEl = this.dom.prayerPrepModal || document.getElementById("prayerPrepModal");
       const btnPhysical = this.dom.btnPrepModePhysical || document.getElementById("btnPrepModePhysical");
       const btnDigital = this.dom.btnPrepModeDigital || document.getElementById("btnPrepModeDigital");
+      const btnDrive = this.dom.btnPrepModeDrive || document.getElementById("btnPrepModeDrive");
       const inputIntention = this.dom.inputPrepIntention || document.getElementById("inputPrepIntention");
 
       // 현재 앱 설정에 맞게 선택 상태 초기화
       const curMode = this.settings.prayerMode || "physical";
       this.prepSelectedMode = curMode;
 
-      if (btnPhysical && btnDigital) {
-        if (curMode === "physical") {
-          btnPhysical.classList.add("active");
-          btnDigital.classList.remove("active");
-        } else {
-          btnPhysical.classList.remove("active");
-          btnDigital.classList.add("active");
-        }
-      }
+      if (btnPhysical) btnPhysical.classList.toggle("active", curMode === "physical");
+      if (btnDigital) btnDigital.classList.toggle("active", curMode === "digital");
+      if (btnDrive) btnDrive.classList.toggle("active", curMode === "drive");
 
       // 기도 지향 초기화 또는 이전 지향 유지
       if (inputIntention) {
@@ -4454,6 +4898,7 @@ class RosaryApp {
       const modeBox = this.dom.resumeModeSelectorBox || document.getElementById("resumeModeSelectorBox");
       const btnPhysical = this.dom.btnResumeModePhysical || document.getElementById("btnResumeModePhysical");
       const btnDigital = this.dom.btnResumeModeDigital || document.getElementById("btnResumeModeDigital");
+      const btnDrive = this.dom.btnResumeModeDrive || document.getElementById("btnResumeModeDrive");
 
       if (modeBox) {
         modeBox.style.display = isDm ? "none" : "block";
@@ -4463,15 +4908,9 @@ class RosaryApp {
       const curMode = (saved && saved.prayerMode) || this.settings.prayerMode || "physical";
       this.resumeSelectedMode = curMode;
 
-      if (btnPhysical && btnDigital) {
-        if (curMode === "physical") {
-          btnPhysical.classList.add("active");
-          btnDigital.classList.remove("active");
-        } else {
-          btnPhysical.classList.remove("active");
-          btnDigital.classList.add("active");
-        }
-      }
+      if (btnPhysical) btnPhysical.classList.toggle("active", curMode === "physical");
+      if (btnDigital) btnDigital.classList.toggle("active", curMode === "digital");
+      if (btnDrive) btnDrive.classList.toggle("active", curMode === "drive");
 
       const modalEl = this.dom.resumeConfirmModal || document.getElementById("resumeConfirmModal");
       if (modalEl) {
@@ -4717,7 +5156,7 @@ showCrucifixKissOverlay(onComplete) {
       }
 
       const origSavedMode = saved.prayerMode || "physical";
-      const chosenMode = (targetPrayerMode === "physical" || targetPrayerMode === "digital")
+      const chosenMode = (targetPrayerMode === "physical" || targetPrayerMode === "digital" || targetPrayerMode === "drive")
         ? targetPrayerMode
         : (this.resumeSelectedMode || origSavedMode);
 
@@ -4753,8 +5192,10 @@ showCrucifixKissOverlay(onComplete) {
       const safeIdx = isNaN(parsedIdx) ? 0 : parsedIdx;
       let targetStep = safeIdx;
 
-      // 모드가 달라진 경우 (실물 묵주 <-> 터치 모드 간 전환) 지능형 위치 매핑
-      if (this.currentPrayerType === "rosary" && origSavedMode !== chosenMode) {
+      // 모드가 달라진 경우 (실물 묵주 <-> 터치/드라이브 모드 간 전환) 지능형 위치 매핑
+      const origIsPhysical = origSavedMode === "physical";
+      const chosenIsPhysical = chosenMode === "physical";
+      if (this.currentPrayerType === "rosary" && origIsPhysical !== chosenIsPhysical) {
         const origSteps = buildRosarySteps(this.currentMysteryKey, this.settings.includeFatima, this.settings.lang, origSavedMode);
         const origStepObj = origSteps[Math.min(Math.max(0, safeIdx), origSteps.length - 1)];
 
@@ -4766,7 +5207,7 @@ showCrucifixKissOverlay(onComplete) {
             } else if (origStepObj.beadType === "large") {
               foundIdx = this.steps.findIndex(s => s.sectionCode === "intro" && s.beadType === "large");
             } else if (origStepObj.beadType === "small") {
-              // 시작 성모송: 실물->터치(첫번째 성모송), 터치->실물(성모송 3개 묶음)
+              // 시작 성모송: 실물->터치/드라이브(첫번째 성모송), 터치/드라이브->실물(성모송 3개 묶음)
               foundIdx = this.steps.findIndex(s => s.sectionCode === "intro" && s.beadType === "small");
             } else if (origStepObj.beadType === "connector") {
               foundIdx = this.steps.findIndex(s => s.sectionCode === "intro" && s.beadType === "connector");
@@ -4780,11 +5221,11 @@ showCrucifixKissOverlay(onComplete) {
             } else if (origStepObj.beadType === "connector") {
               foundIdx = this.steps.findIndex(s => s.decadeNum === dNum && s.beadType === "connector");
             } else if (origStepObj.beadType === "small") {
-              if (chosenMode === "digital") {
-                // 실물 -> 터치: 해당 단의 첫 번째 성모송 알로 이동
+              if (!chosenIsPhysical) {
+                // 실물 -> 터치/드라이브: 해당 단의 첫 번째 성모송 알로 이동
                 foundIdx = this.steps.findIndex(s => s.decadeNum === dNum && s.beadType === "small" && s.beadNumber === 1);
               } else {
-                // 터치 -> 실물: 해당 단의 성모송 10번 묶음 안내로 이동
+                // 터치/드라이브 -> 실물: 해당 단의 성모송 10번 묶음 안내로 이동
                 foundIdx = this.steps.findIndex(s => s.decadeNum === dNum && s.beadType === "small");
               }
             }
@@ -6664,17 +7105,33 @@ showCrucifixKissOverlay(onComplete) {
       }
     }
 
-    if (this.settings.soundEnabled) {
-      if (!(animate && this.settings.roseBloomEffect && this.steps[index].beadType === "small")) {
-        this.playBeadSound(this.steps[index].beadType);
-      }
-    }
+    const isDriveActive = this.settings.prayerMode === "drive" && this.currentView === "prayer";
 
-    // 성모송(Hail Mary)인 경우 한 송이 장미 꽃피움 & 천상 봉헌 승화 연출 실행
-    if (animate && this.settings.roseBloomEffect && this.steps[index].beadType === "small") {
-      this.triggerRoseBloom(this.steps[index]);
-    } else {
+    if (isDriveActive) {
       this.clearRoseBloom();
+      // 드라이브 모드 전용 청각 피드백:
+      // 10번째 성모송을 마치고 단 마무리(connector)로 진입하거나 단이 바뀔 때는 맑은 종소리, 평소엔 부드러운 묵주알 소리
+      const isDecadeFinishOrChange = nextStepObj && (
+        nextStepObj.beadType === "connector" ||
+        nextStepObj.beadType === "large" ||
+        isDecadeChange
+      );
+      if (animate) {
+        this.playDriveTickSound(isDecadeFinishOrChange ? "decade" : "normal");
+      }
+    } else {
+      if (this.settings.soundEnabled) {
+        if (!(animate && this.settings.roseBloomEffect && this.steps[index].beadType === "small")) {
+          this.playBeadSound(this.steps[index].beadType);
+        }
+      }
+
+      // 성모송(Hail Mary)인 경우 한 송이 장미 꽃피움 & 천상 봉헌 승화 연출 실행
+      if (animate && this.settings.roseBloomEffect && this.steps[index].beadType === "small") {
+        this.triggerRoseBloom(this.steps[index]);
+      } else {
+        this.clearRoseBloom();
+      }
     }
 
     this.renderCurrentStep(animate);
@@ -6688,6 +7145,15 @@ showCrucifixKissOverlay(onComplete) {
 
     // 단 완료 시 주간 기록에 자동 누적
     this.checkDecadeAutoTrack(index);
+
+    // 🚗 드라이브 모드 화면 갱신 & 중복 없는 스마트 낭독 실행
+    if (isDriveActive) {
+      if (!this.driveActive) {
+        this.startDriveMode();
+      }
+      this.renderDriveStep(nextStepObj);
+      this.speakDriveStepIfNeeded(nextStepObj, false);
+    }
 
   }
 
@@ -7020,38 +7486,39 @@ showCrucifixKissOverlay(onComplete) {
       };
     }
 
-    // 0-5-1) 이어하기 덮어쓰기 확인 모달 버튼 이벤트
+    // 0-5-1) 이어하기 덮어쓰기 확인 모달 버튼 이벤트 (실물 / 터치 / 드라이브)
+    const setResumeModeBtnState = (mode) => {
+      this.resumeSelectedMode = mode;
+      if (this.dom.btnResumeModePhysical) this.dom.btnResumeModePhysical.classList.toggle("active", mode === "physical");
+      if (this.dom.btnResumeModeDigital) this.dom.btnResumeModeDigital.classList.toggle("active", mode === "digital");
+      if (this.dom.btnResumeModeDrive) this.dom.btnResumeModeDrive.classList.toggle("active", mode === "drive");
+    };
     if (this.dom.btnResumeModePhysical) {
-      this.dom.btnResumeModePhysical.addEventListener("click", () => {
-        this.resumeSelectedMode = "physical";
-        if (this.dom.btnResumeModePhysical) this.dom.btnResumeModePhysical.classList.add("active");
-        if (this.dom.btnResumeModeDigital) this.dom.btnResumeModeDigital.classList.remove("active");
-      });
+      this.dom.btnResumeModePhysical.addEventListener("click", () => setResumeModeBtnState("physical"));
     }
     if (this.dom.btnResumeModeDigital) {
-      this.dom.btnResumeModeDigital.addEventListener("click", () => {
-        this.resumeSelectedMode = "digital";
-        if (this.dom.btnResumeModePhysical) this.dom.btnResumeModePhysical.classList.remove("active");
-        if (this.dom.btnResumeModeDigital) this.dom.btnResumeModeDigital.classList.add("active");
-      });
+      this.dom.btnResumeModeDigital.addEventListener("click", () => setResumeModeBtnState("digital"));
+    }
+    if (this.dom.btnResumeModeDrive) {
+      this.dom.btnResumeModeDrive.addEventListener("click", () => setResumeModeBtnState("drive"));
     }
 
-    // 0-5-2) 신규 기도 시작 준비 모달 이벤트 (실물 묵주 모드 선택 & 지향 저장 & 기도 시작)
+    // 0-5-2) 신규 기도 시작 준비 모달 이벤트 (실물 / 터치 / 드라이브 선택 & 지향 저장 & 기도 시작)
+    const setPrepModeBtnState = (mode) => {
+      this.prepSelectedMode = mode;
+      this.setPrayerMode(mode);
+      if (this.dom.btnPrepModePhysical) this.dom.btnPrepModePhysical.classList.toggle("active", mode === "physical");
+      if (this.dom.btnPrepModeDigital) this.dom.btnPrepModeDigital.classList.toggle("active", mode === "digital");
+      if (this.dom.btnPrepModeDrive) this.dom.btnPrepModeDrive.classList.toggle("active", mode === "drive");
+    };
     if (this.dom.btnPrepModePhysical) {
-      this.dom.btnPrepModePhysical.addEventListener("click", () => {
-        this.prepSelectedMode = "physical";
-        this.setPrayerMode("physical");
-        if (this.dom.btnPrepModePhysical) this.dom.btnPrepModePhysical.classList.add("active");
-        if (this.dom.btnPrepModeDigital) this.dom.btnPrepModeDigital.classList.remove("active");
-      });
+      this.dom.btnPrepModePhysical.addEventListener("click", () => setPrepModeBtnState("physical"));
     }
     if (this.dom.btnPrepModeDigital) {
-      this.dom.btnPrepModeDigital.addEventListener("click", () => {
-        this.prepSelectedMode = "digital";
-        this.setPrayerMode("digital");
-        if (this.dom.btnPrepModePhysical) this.dom.btnPrepModePhysical.classList.remove("active");
-        if (this.dom.btnPrepModeDigital) this.dom.btnPrepModeDigital.classList.add("active");
-      });
+      this.dom.btnPrepModeDigital.addEventListener("click", () => setPrepModeBtnState("digital"));
+    }
+    if (this.dom.btnPrepModeDrive) {
+      this.dom.btnPrepModeDrive.addEventListener("click", () => setPrepModeBtnState("drive"));
     }
     if (this.dom.btnPrepConfirmStart) {
       this.dom.btnPrepConfirmStart.onclick = () => {
@@ -7060,6 +7527,9 @@ showCrucifixKissOverlay(onComplete) {
         window.__lastPrepConfirmTs = now;
         const mode = this.prepSelectedMode || this.settings.prayerMode || "physical";
         this.setPrayerMode(mode);
+        if (mode === "drive") {
+          this.primeDriveAudioAndTts();
+        }
         const inputIntention = this.dom.inputPrepIntention || document.getElementById("inputPrepIntention");
         const chkShare = document.getElementById("chkPrepShareCommunity");
         let val = "";
@@ -7098,12 +7568,20 @@ showCrucifixKissOverlay(onComplete) {
     if (this.dom.btnResumeConfirmContinue) {
       this.dom.btnResumeConfirmContinue.onclick = () => {
         const mode = this.resumeSelectedMode || this.settings.prayerMode || "physical";
+        if (mode === "drive") {
+          this.primeDriveAudioAndTts();
+        }
         this.closeModals();
         this.continuePrayer(mode);
       };
     }
     if (this.dom.btnResumeConfirmRestart) {
       this.dom.btnResumeConfirmRestart.onclick = () => {
+        const mode = this.resumeSelectedMode || this.settings.prayerMode || "physical";
+        this.setPrayerMode(mode);
+        if (mode === "drive") {
+          this.primeDriveAudioAndTts();
+        }
         this.closeModals();
         this.startPrayer(false);
       };
@@ -7114,7 +7592,7 @@ showCrucifixKissOverlay(onComplete) {
       };
     }
 
-    // 0-4-3) 진행 방식 선택 토글 이벤트 (실물 묵주 vs 터치 카운트)
+    // 0-4-3) 진행 방식 선택 토글 이벤트 (실물 묵주 vs 터치 카운트 vs 드라이브)
     if (this.dom.btnIntroModePhysical) {
       this.dom.btnIntroModePhysical.addEventListener("click", () => this.setPrayerMode("physical"));
     }
@@ -7126,6 +7604,82 @@ showCrucifixKissOverlay(onComplete) {
     }
     if (this.dom.btnSettingsModeDigital) {
       this.dom.btnSettingsModeDigital.addEventListener("click", () => this.setPrayerMode("digital"));
+    }
+    if (this.dom.btnSettingsModeDrive) {
+      this.dom.btnSettingsModeDrive.addEventListener("click", () => {
+        this.primeDriveAudioAndTts();
+        this.setPrayerMode("drive");
+        this.closeModals();
+      });
+    }
+
+    // 0-4-4) 🚗 드라이브 전용 화면 컨트롤 이벤트
+    if (this.dom.btnDriveSwitchNormal) {
+      this.dom.btnDriveSwitchNormal.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.setPrayerMode("digital");
+      });
+    }
+    if (this.dom.btnDriveExit) {
+      this.dom.btnDriveExit.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.stopDriveTts();
+        this.requestExitPrayer();
+      });
+    }
+    if (this.dom.driveTapZone) {
+      this.dom.driveTapZone.addEventListener("click", () => {
+        this.primeDriveAudioAndTts();
+        this.stopDriveTts();
+        this.flashDriveOverlay();
+        this.nextStep();
+      });
+    }
+    if (this.dom.btnDrivePrev) {
+      this.dom.btnDrivePrev.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.stopDriveTts();
+        this.prevStep();
+      });
+    }
+    if (this.dom.btnDriveTtsToggle) {
+      this.dom.btnDriveTtsToggle.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.primeDriveAudioAndTts();
+        if (this.driveIsSpeaking) {
+          // 지금 읽고 있는 중이면 즉시 멈추고 낭독 끄기
+          this.driveTtsEnabled = false;
+          this.stopDriveTts();
+          this.syncDriveControlButtons();
+          if (this.driveMicEnabled) {
+            this.initAndStartDriveRecognition();
+          }
+        } else {
+          this.driveTtsEnabled = !this.driveTtsEnabled;
+          this.syncDriveControlButtons();
+          if (this.driveTtsEnabled && this.steps[this.currentIndex]) {
+            // 낭독을 켜면 현재 단계를 1회 다시 읽어줌
+            this.speakDriveStepIfNeeded(this.steps[this.currentIndex], true);
+          }
+        }
+      });
+    }
+    if (this.dom.btnDriveMicToggle) {
+      this.dom.btnDriveMicToggle.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.primeDriveAudioAndTts();
+        this.driveMicEnabled = !this.driveMicEnabled;
+        this.driveMicDenied = false;
+        this.syncDriveControlButtons();
+        if (this.driveMicEnabled) {
+          if (!this.driveIsSpeaking) {
+            this.initAndStartDriveRecognition();
+          }
+        } else {
+          this.stopDriveRecognition();
+          this.updateDriveVoiceUI("idle", "음성 인식이 꺼져 있습니다", "화면 중앙을 터치해서 다음으로 넘길 수 있습니다");
+        }
+      });
     }
 
     // 0-6) 인트로 헤더 버튼 (바로가기, 주간기록, 설정)
@@ -7888,8 +8442,16 @@ if (this.dom.btnYeondoBackToIntro) {
 
     // 화면 복귀 시 자동 재가동
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && this.settings.keepScreenOn) {
-        requestLock();
+      if (document.visibilityState === "visible") {
+        if (this.settings.keepScreenOn) {
+          requestLock();
+        }
+        if (this.driveActive) {
+          this.requestDriveWakeLock();
+          if (this.driveMicEnabled && !this.driveIsSpeaking && !this.driveMicDenied) {
+            this.initAndStartDriveRecognition();
+          }
+        }
       }
     });
 
@@ -7934,6 +8496,10 @@ if (this.dom.btnYeondoBackToIntro) {
   }
 
   showCompletionModal() {
+    if (this.driveActive) {
+      this.playDriveTickSound("decade");
+      this.stopDriveMode();
+    }
     const isEn = this.settings.lang === "en";
     const isDm = this.currentPrayerType === "divine_mercy";
 
@@ -7957,6 +8523,668 @@ if (this.dom.btnYeondoBackToIntro) {
       this.openModal(this.dom.completionModal);
     }
     this.clearProgress();
+  }
+
+  // ==========================================
+  // 8-B. 🚗 드라이브 모드 (음성 "아멘" 감지 + 중복 없는 스마트 낭독)
+  // ==========================================
+  primeDriveAudioAndTts() {
+    try {
+      if (!this.audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext) this.audioCtx = new AudioContext();
+      }
+      if (this.audioCtx && this.audioCtx.state === "suspended") {
+        this.audioCtx.resume();
+      }
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.getVoices();
+      }
+    } catch (e) {}
+  }
+
+  startDriveMode() {
+    this.driveActive = true;
+    const overlay = this.dom.driveModeOverlay || document.getElementById("driveModeOverlay");
+    if (overlay) {
+      overlay.classList.add("active");
+    }
+    this.syncDriveControlButtons();
+    this.requestDriveWakeLock();
+
+    if (this.steps && this.steps[this.currentIndex]) {
+      this.renderDriveStep(this.steps[this.currentIndex]);
+    }
+    if (this.driveMicEnabled && !this.driveIsSpeaking) {
+      this.initAndStartDriveRecognition();
+    }
+  }
+
+  stopDriveMode() {
+    this.driveActive = false;
+    this.stopDriveTts();
+    this.stopDriveRecognition();
+    this.releaseDriveWakeLock();
+    const overlay = this.dom.driveModeOverlay || document.getElementById("driveModeOverlay");
+    if (overlay) {
+      overlay.classList.remove("active", "amen-flash");
+    }
+  }
+
+  async requestDriveWakeLock() {
+    if (!("wakeLock" in navigator)) return;
+    try {
+      if (!this.driveWakeLock) {
+        this.driveWakeLock = await navigator.wakeLock.request("screen");
+        this.driveWakeLock.addEventListener("release", () => {
+          this.driveWakeLock = null;
+        });
+      }
+    } catch (e) {
+      this.driveWakeLock = null;
+    }
+  }
+
+  releaseDriveWakeLock() {
+    try {
+      if (this.driveWakeLock) {
+        this.driveWakeLock.release();
+        this.driveWakeLock = null;
+      }
+    } catch (e) {
+      this.driveWakeLock = null;
+    }
+  }
+
+  syncDriveControlButtons() {
+    const isEn = this.settings.lang === "en";
+    if (this.dom.btnDriveTtsToggle) {
+      this.dom.btnDriveTtsToggle.classList.toggle("tts-on", this.driveTtsEnabled);
+    }
+    if (this.dom.driveTtsBtnLabel) {
+      this.dom.driveTtsBtnLabel.textContent = this.driveTtsEnabled
+        ? (isEn ? "🔊 Voice On" : "🔊 낭독 켜짐")
+        : (isEn ? "🔇 Voice Off" : "🔇 낭독 꺼짐");
+    }
+    if (this.dom.driveTtsBtnSub) {
+      this.dom.driveTtsBtnSub.textContent = this.driveTtsEnabled
+        ? (isEn ? "1x/decade · Tap stop" : "각 단 1회 · 탭 멈춤")
+        : (isEn ? "Tap to replay" : "탭하여 켜기·듣기");
+    }
+    if (this.dom.btnDriveMicToggle) {
+      this.dom.btnDriveMicToggle.classList.toggle("on", this.driveMicEnabled && !this.driveMicUnsupported && !this.driveMicDenied);
+    }
+    if (this.dom.driveMicBtnLabel) {
+      this.dom.driveMicBtnLabel.textContent = this.driveMicEnabled
+        ? (isEn ? "🎤 Mic On" : "🎤 음성 켜짐")
+        : (isEn ? "🎤 Mic Off" : "🎤 음성 꺼짐");
+    }
+    if (this.dom.driveMicBtnSub) {
+      if (this.driveMicUnsupported) {
+        this.dom.driveMicBtnSub.textContent = isEn ? "Touch backup" : "터치 진행 모드";
+      } else if (this.driveMicDenied) {
+        this.dom.driveMicBtnSub.textContent = isEn ? "Mic blocked" : "마이크 권한 필요";
+      } else {
+        this.dom.driveMicBtnSub.textContent = this.driveMicEnabled
+          ? (isEn ? "Listening 'Amen'" : '"아멘" 대기 중')
+          : (isEn ? "Paused" : "일시 정지");
+      }
+    }
+  }
+
+  renderDriveStep(step) {
+    if (!step) return;
+    const isEn = this.settings.lang === "en";
+    const isDm = this.currentPrayerType === "divine_mercy";
+
+    // 상단 신비/단 라벨
+    let mysteryName = "";
+    if (isDm) {
+      mysteryName = isEn ? "Chaplet of Divine Mercy" : "하느님 자비의 기도";
+    } else {
+      const mSet = (typeof MYSTERIES !== "undefined" && (MYSTERIES[this.settings.lang] || MYSTERIES.ko)) || {};
+      const mInfo = mSet[this.currentMysteryKey] || mSet.joyful;
+      mysteryName = mInfo ? mInfo.name : (isEn ? "Holy Rosary" : "묵주기도");
+    }
+
+    if (this.dom.driveMysteryLabel) {
+      this.dom.driveMysteryLabel.textContent = `${mysteryName} · ${step.section}`;
+    }
+
+    // 신비 묵상 한 줄 (단 구간일 때 해당 단의 묵상 제목을 상시 표시)
+    let medLine = "";
+    if (step.meditation) {
+      medLine = step.meditation;
+    } else if (!isDm && step.decadeNum) {
+      const mSet = (typeof MYSTERIES !== "undefined" && (MYSTERIES[this.settings.lang] || MYSTERIES.ko)) || {};
+      const mInfo = mSet[this.currentMysteryKey] || mSet.joyful;
+      const dec = mInfo && mInfo.decades && mInfo.decades[step.decadeNum - 1];
+      if (dec && dec.meditation) medLine = dec.meditation;
+    } else if (step.badge) {
+      medLine = step.badge;
+    }
+    if (this.dom.driveMeditationLine) {
+      this.dom.driveMeditationLine.textContent = medLine;
+    }
+
+    // 큰 기도명 & 카운트 숫자 & 묵주알 도트
+    const isDecadeSmall = step.beadType === "small" && typeof step.beadNumber === "number";
+    const isIntroSmall = step.sectionCode === "intro" && step.beadType === "small" && typeof step.introIndex === "number";
+
+    if (this.dom.drivePrayerTitle) {
+      if (isDecadeSmall) {
+        this.dom.drivePrayerTitle.textContent = isDm
+          ? (isEn ? "Sorrowful Passion" : "예수님의 수난을 보시고")
+          : (isEn ? "Hail Mary" : "성모송");
+      } else if (isIntroSmall) {
+        this.dom.drivePrayerTitle.textContent = isEn ? "Hail Mary (Intro)" : "시작 성모송";
+      } else if (step.beadType === "large" && step.decadeNum && !isDm) {
+        this.dom.drivePrayerTitle.textContent = isEn ? "Our Father" : "주님의 기도";
+      } else {
+        this.dom.drivePrayerTitle.textContent = step.title || "";
+      }
+    }
+
+    if (this.dom.driveBigCount && this.dom.driveDotsRow) {
+      if (isDecadeSmall) {
+        const cur = step.beadNumber;
+        this.dom.driveBigCount.style.display = "block";
+        this.dom.driveBigCount.innerHTML = `${cur}<span class="denom">/ 10</span>`;
+        this.dom.driveDotsRow.style.display = "flex";
+        let dotsHtml = "";
+        for (let i = 1; i <= 10; i++) {
+          const cls = i < cur ? "done" : (i === cur ? "current" : "");
+          dotsHtml += `<span class="drive-bead-dot ${cls}"></span>`;
+        }
+        this.dom.driveDotsRow.innerHTML = dotsHtml;
+      } else if (isIntroSmall) {
+        const cur = step.introIndex;
+        this.dom.driveBigCount.style.display = "block";
+        this.dom.driveBigCount.innerHTML = `${cur}<span class="denom">/ 3</span>`;
+        this.dom.driveDotsRow.style.display = "flex";
+        let dotsHtml = "";
+        for (let i = 1; i <= 3; i++) {
+          const cls = i < cur ? "done" : (i === cur ? "current" : "");
+          dotsHtml += `<span class="drive-bead-dot ${cls}"></span>`;
+        }
+        this.dom.driveDotsRow.innerHTML = dotsHtml;
+      } else {
+        this.dom.driveBigCount.style.display = "none";
+        this.dom.driveDotsRow.style.display = "none";
+      }
+    }
+
+    // 첫 구절 한 줄 힌트 (외우기 헷갈리는 기도용)
+    if (this.dom.driveHintSnippet) {
+      const firstPrayer = step.prayers && step.prayers[0];
+      if (!isDecadeSmall && !isIntroSmall && firstPrayer && firstPrayer.text) {
+        const rawLines = String(firstPrayer.text).split(/\n+/).map(s => this.stripAmenAndRubrics(s, false)).filter(Boolean);
+        const firstLine = rawLines[0] || "";
+        const shortHint = firstLine.length > 34 ? firstLine.slice(0, 34) + "…" : firstLine;
+        this.dom.driveHintSnippet.textContent = shortHint ? `"${shortHint}"` : "";
+        this.dom.driveHintSnippet.style.display = "block";
+      } else if (isDecadeSmall && step.beadNumber === 1) {
+        this.dom.driveHintSnippet.textContent = isEn
+          ? "Reading the 1st Hail Mary of this decade once"
+          : "이번 단 첫 번째 성모송을 한 번 읽어드립니다";
+        this.dom.driveHintSnippet.style.display = "block";
+      } else if (isDecadeSmall && step.beadNumber > 1) {
+        this.dom.driveHintSnippet.textContent = isEn
+          ? "Pray at your own pace and say 'Amen'"
+          : '마음 편히 외워서 바치신 뒤 "아멘" 해주세요';
+        this.dom.driveHintSnippet.style.display = "block";
+      } else {
+        this.dom.driveHintSnippet.textContent = "";
+        this.dom.driveHintSnippet.style.display = "none";
+      }
+    }
+
+    // 음성 안내 문구 기본 상태 갱신
+    if (this.dom.driveHeardText) {
+      this.dom.driveHeardText.textContent = "";
+    }
+    const needsNextHint = !!(step.prayers && step.prayers.length > 0 && !/아멘|amen/i.test(step.prayers[step.prayers.length - 1].text || ""));
+    if (!this.driveMicEnabled) {
+      this.updateDriveVoiceUI("idle", "음성 인식이 꺼져 있습니다", "화면 중앙을 터치해서 다음으로 넘길 수 있습니다");
+    } else if (this.driveMicUnsupported) {
+      this.updateDriveVoiceUI("idle", "이 브라우저는 음성 인식을 지원하지 않습니다", "화면 중앙 어디든 터치해서 다음으로 넘겨주세요");
+    } else if (this.driveMicDenied) {
+      this.updateDriveVoiceUI("idle", "마이크 권한이 차단되어 있습니다", "브라우저 마이크 허용 후 🎤 버튼을 누르거나 화면을 터치하세요");
+    } else {
+      const mainPrompt = needsNextHint
+        ? (isEn ? 'Say "Amen" or "Next" to continue' : '"아멘" 또는 "다음"이라고 말하면 넘어갑니다')
+        : (isEn ? 'Say "Amen" to move to the next bead' : '"아멘"이라고 말하면 다음으로 넘어갑니다');
+      const subPrompt = isDecadeSmall && step.beadNumber === 10
+        ? (isEn ? 'Last bead of this decade · Chime plays on "Amen"' : '이번 단 마지막 알입니다 · "아멘" 시 종소리가 울립니다')
+        : (isEn ? 'Hands-free counting · Keep eyes on the road' : '말씀하시면 자동으로 카운팅됩니다 · "이전"으로 뒤로가기 가능');
+      this.updateDriveVoiceUI("listening", mainPrompt, subPrompt);
+    }
+  }
+
+  updateDriveVoiceUI(state, mainMsg, subMsg) {
+    if (this.dom.driveVoiceCard) {
+      this.dom.driveVoiceCard.classList.remove("listening", "speaking", "triggered");
+      if (state === "listening" || state === "speaking" || state === "triggered") {
+        this.dom.driveVoiceCard.classList.add(state);
+      }
+    }
+    if (this.dom.driveVoiceStatusText && mainMsg) {
+      this.dom.driveVoiceStatusText.textContent = mainMsg;
+    }
+    if (this.dom.driveVoiceSubText && subMsg) {
+      this.dom.driveVoiceSubText.textContent = subMsg;
+    }
+  }
+
+  flashDriveOverlay() {
+    const overlay = this.dom.driveModeOverlay || document.getElementById("driveModeOverlay");
+    if (!overlay) return;
+    overlay.classList.remove("amen-flash");
+    void overlay.offsetWidth;
+    overlay.classList.add("amen-flash");
+    setTimeout(() => {
+      overlay.classList.remove("amen-flash");
+    }, 420);
+  }
+
+  playDriveTickSound(kind = "normal") {
+    try {
+      if (!this.audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) return;
+        this.audioCtx = new AudioContext();
+      }
+      if (this.audioCtx.state === "suspended") {
+        this.audioCtx.resume();
+      }
+      const t = this.audioCtx.currentTime;
+      if (kind === "decade") {
+        // 10알 완료 / 단 전환: 맑고 은은한 2화음 종소리 (귀로 바로 단 끝 체감)
+        const notes = [
+          { freq: 659.25, delay: 0.0, gain: 0.09, dur: 0.55 },
+          { freq: 987.77, delay: 0.09, gain: 0.08, dur: 0.7 }
+        ];
+        notes.forEach(n => {
+          const osc = this.audioCtx.createOscillator();
+          const g = this.audioCtx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(n.freq, t + n.delay);
+          g.gain.setValueAtTime(n.gain, t + n.delay);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + n.delay + n.dur);
+          osc.connect(g);
+          g.connect(this.audioCtx.destination);
+          osc.start(t + n.delay);
+          osc.stop(t + n.delay + n.dur + 0.02);
+        });
+      } else {
+        // 일반 알 넘김: 부드럽고 명확한 목각 묵주알 소리
+        const osc = this.audioCtx.createOscillator();
+        const g = this.audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(740, t);
+        osc.frequency.exponentialRampToValueAtTime(520, t + 0.12);
+        g.gain.setValueAtTime(0.085, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+        osc.connect(g);
+        g.connect(this.audioCtx.destination);
+        osc.start(t);
+        osc.stop(t + 0.19);
+      }
+    } catch (e) {}
+  }
+
+  // 기도문에서 괄호 지시문, 기호, 끝 "아멘"을 정리 (앱이 아멘 직전까지만 읽어 운전자가 "아멘"으로 화답 + 에코 원천 차단)
+  stripAmenAndRubrics(text, removeTrailingAmen = true) {
+    if (!text) return "";
+    let clean = String(text)
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/[†○●℣℟]/g, " ")
+      .replace(/\s*\n+\s*/g, " ")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    if (removeTrailingAmen) {
+      clean = clean.replace(/[\s,.!]*아멘[.!?\s]*$/i, "").replace(/[\s,.!]*amen[.!?\s]*$/i, "").trim();
+    }
+    return clean;
+  }
+
+  // 중복 없는 스마트 낭독 대본 생성
+  // - 어려운 1회성 기도(사도신경, 성모찬송, 마침기도)는 전문 낭독
+  // - 도입부 주님의 기도·영광송·구원송은 처음 1회만 전문 낭독
+  // - 각 단(decade)에서는 신비 선포 + 1번째 성모송(1/10)만 1회 낭독, 2~10번째는 중복 생략!
+  getDriveSpeechScript(step, force = false) {
+    if (!step) return "";
+    const isEn = this.settings.lang === "en";
+    const isDm = this.currentPrayerType === "divine_mercy";
+
+    const readFullPrayers = () => {
+      if (!step.prayers || step.prayers.length === 0) return "";
+      return step.prayers.map((p, idx) => {
+        const isLast = idx === step.prayers.length - 1;
+        return this.stripAmenAndRubrics(p.text, isLast);
+      }).filter(Boolean).join(". ");
+    };
+
+    // 사용자가 강제 다시듣기(force=true)를 눌렀을 때는 현재 스텝의 기도문을 무조건 1회 읽어줌
+    if (force) {
+      const prefix = step.meditation ? `${step.title}. ${step.meditation}. ` : (step.title ? `${step.title}. ` : "");
+      return `${prefix}${readFullPrayers()}`.trim();
+    }
+
+    if (isDm) {
+      // 자비의 기도: 작은 알은 각 단 1번째만 낭독, 나머지는 중복 생략
+      if (step.beadType === "small" && typeof step.beadNumber === "number" && step.beadNumber > 1) {
+        return "";
+      }
+      return readFullPrayers();
+    }
+
+    // 1. 도입 기도 (사도신경, 주님의 기도, 시작 성모송 1번, 시작 영광송·구원송)
+    if (step.sectionCode === "intro") {
+      if (step.beadType === "cross") {
+        return `${isEn ? "The Apostles' Creed." : "사도신경."} ${readFullPrayers()}`;
+      }
+      if (step.beadType === "large") {
+        return `${isEn ? "Our Father." : "주님의 기도."} ${readFullPrayers()}`;
+      }
+      if (step.beadType === "small") {
+        if (step.introIndex && step.introIndex > 1) return ""; // 2·3번째 중복 방지
+        return `${isEn ? "Hail Mary." : "시작 성모송."} ${readFullPrayers()}`;
+      }
+      if (step.beadType === "connector") {
+        return `${isEn ? "Glory Be." : "영광송."} ${readFullPrayers()}`;
+      }
+    }
+
+    // 2. 각 단 (1단 ~ 5단)
+    if (step.decadeNum) {
+      if (step.beadType === "large") {
+        // 신비 선포는 매 단 필수 낭독, 주님의 기도는 도입에서 이미 읽었으므로 제목만 안내
+        const med = step.meditation || "";
+        return isEn
+          ? `${step.title}. ${med}. Our Father.`
+          : `${step.title}. ${med} 주님의 기도.`;
+      }
+      if (step.beadType === "small") {
+        // 각 단 1번째 성모송만 1회 낭독, 2~10번째는 중복 없이 조용히 아멘 카운트!
+        if (step.beadNumber === 1) {
+          return isEn
+            ? `First Hail Mary. ${readFullPrayers()}`
+            : `첫 번째 성모송. ${readFullPrayers()}`;
+        }
+        return "";
+      }
+      if (step.beadType === "connector") {
+        // 단 마무리: 영광송·구원송 전문은 도입에서 읽었으므로 1.5초 짧은 안내만
+        if (this.settings.includeFatima) {
+          return isEn ? "Glory Be and Fatima Prayer." : "영광송과 구원의 기도.";
+        }
+        return isEn ? "Glory Be." : "영광송.";
+      }
+    }
+
+    // 3. 마침 기도 (성모 찬송, 마침 기도 — 어려운 1회성 기도이므로 전문 낭독)
+    if (step.sectionCode === "outro") {
+      const label = step.title ? `${step.title}. ` : "";
+      return `${label}${readFullPrayers()}`;
+    }
+
+    return "";
+  }
+
+  stopDriveTts() {
+    this.driveSpeakSessionId++;
+    this.driveIsSpeaking = false;
+    if (this.driveSpeakWatchdog) {
+      clearTimeout(this.driveSpeakWatchdog);
+      this.driveSpeakWatchdog = null;
+    }
+    try {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch (e) {}
+  }
+
+  speakDriveStepIfNeeded(step, force = false) {
+    this.stopDriveTts();
+    if (!this.driveActive) return;
+
+    const script = (this.driveTtsEnabled || force) ? this.getDriveSpeechScript(step, force) : "";
+    if (!script || !("speechSynthesis" in window)) {
+      // 낭독할 내용이 없으면 바로 마이크 듣기 모드 유지
+      if (this.driveMicEnabled) {
+        this.initAndStartDriveRecognition();
+      }
+      return;
+    }
+
+    const sessionId = ++this.driveSpeakSessionId;
+    this.driveIsSpeaking = true;
+    // 에코 방지: 앱이 읽는 동안은 마이크 일시 정지
+    this.stopDriveRecognition();
+
+    const isEn = this.settings.lang === "en";
+    this.updateDriveVoiceUI(
+      "speaking",
+      isEn ? "Reading prayer aloud..." : "기도문을 읽어드리고 있습니다...",
+      isEn ? 'Say "Amen" after reading finishes (or tap to skip)' : '끝나면 "아멘" 해주세요 (화면 터치 시 바로 넘어감)'
+    );
+
+    const finishSpeaking = () => {
+      if (sessionId !== this.driveSpeakSessionId) return;
+      this.driveIsSpeaking = false;
+      if (this.driveSpeakWatchdog) {
+        clearTimeout(this.driveSpeakWatchdog);
+        this.driveSpeakWatchdog = null;
+      }
+      if (!this.driveActive) return;
+
+      const curStep = this.steps && this.steps[this.currentIndex];
+      const needsNextHint = !!(curStep && curStep.prayers && curStep.prayers.length > 0 && !/아멘|amen/i.test(curStep.prayers[curStep.prayers.length - 1].text || ""));
+      if (this.driveMicEnabled && !this.driveMicUnsupported && !this.driveMicDenied) {
+        this.updateDriveVoiceUI(
+          "listening",
+          needsNextHint
+            ? (isEn ? 'Say "Amen" or "Next" to continue' : '"아멘" 또는 "다음"이라고 말해주세요')
+            : (isEn ? 'Say "Amen" to move to the next bead' : '"아멘"이라고 말하면 다음으로 넘어갑니다'),
+          isEn ? "Listening..." : "듣고 있습니다..."
+        );
+        // 잔향(스피커 여운) 320ms 뒤 마이크 재개
+        setTimeout(() => {
+          if (sessionId === this.driveSpeakSessionId && this.driveActive && this.driveMicEnabled && !this.driveIsSpeaking) {
+            this.initAndStartDriveRecognition();
+          }
+        }, 320);
+      }
+    };
+
+    try {
+      const utter = new SpeechSynthesisUtterance(script);
+      utter.lang = isEn ? "en-US" : "ko-KR";
+      utter.rate = isEn ? 0.92 : 0.94;
+      utter.pitch = 1.0;
+
+      const voices = window.speechSynthesis.getVoices() || [];
+      const langPrefix = isEn ? "en" : "ko";
+      const preferredVoice = voices.find(v => v.lang && v.lang.toLowerCase().startsWith(langPrefix) && /google|yuna|sora|natural|neural/i.test(v.name))
+        || voices.find(v => v.lang && v.lang.toLowerCase().startsWith(langPrefix));
+      if (preferredVoice) {
+        utter.voice = preferredVoice;
+      }
+
+      utter.onend = finishSpeaking;
+      utter.onerror = finishSpeaking;
+
+      // 일부 모바일 브라우저에서 onend가 누락될 때를 대비한 안전 워치독
+      const estMs = Math.max(4500, Math.min(45000, script.length * 145 + 3500));
+      this.driveSpeakWatchdog = setTimeout(finishSpeaking, estMs);
+
+      window.speechSynthesis.speak(utter);
+    } catch (e) {
+      finishSpeaking();
+    }
+  }
+
+  initAndStartDriveRecognition() {
+    if (!this.driveActive || !this.driveMicEnabled || this.driveIsSpeaking) return;
+    if (this.driveRestartTimer) {
+      clearTimeout(this.driveRestartTimer);
+      this.driveRestartTimer = null;
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      this.driveMicUnsupported = true;
+      this.syncDriveControlButtons();
+      this.updateDriveVoiceUI("idle", "이 브라우저는 음성 인식을 지원하지 않습니다", "화면 중앙 어디든 터치해서 다음으로 넘겨주세요");
+      return;
+    }
+
+    if (this.driveMicDenied) return;
+
+    // 이미 실행 중인 인스턴스가 있으면 중복 시작 방지
+    if (this.driveRecognition && this.driveRecognition.__running) {
+      return;
+    }
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = this.settings.lang === "en" ? "en-US" : "ko-KR";
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 3;
+      rec.__running = false;
+
+      rec.onstart = () => {
+        rec.__running = true;
+        this.syncDriveControlButtons();
+      };
+
+      rec.onresult = (event) => {
+        if (!this.driveActive || !this.driveMicEnabled || this.driveIsSpeaking) return;
+        const now = Date.now();
+        if (now - this.driveLastTriggerTs < 1800) return;
+
+        let latestTranscript = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          for (let a = 0; a < res.length; a++) {
+            const text = (res[a] && res[a].transcript) ? res[a].transcript.trim() : "";
+            if (!text) continue;
+            if (a === 0) latestTranscript = text;
+            if (this.isAmenVoiceCommand(text)) {
+              this.triggerDriveNextByVoice(this.settings.lang === "en" ? "Amen" : "아멘");
+              return;
+            }
+            if (this.isNextVoiceCommand(text)) {
+              this.triggerDriveNextByVoice(this.settings.lang === "en" ? "Next" : "다음");
+              return;
+            }
+            if (this.isPrevVoiceCommand(text) && res.isFinal) {
+              this.triggerDrivePrevByVoice();
+              return;
+            }
+          }
+        }
+        if (latestTranscript && this.dom.driveHeardText) {
+          this.dom.driveHeardText.textContent = `들린 소리: "${latestTranscript.slice(-22)}"`;
+        }
+      };
+
+      rec.onerror = (event) => {
+        rec.__running = false;
+        const err = event && event.error;
+        if (err === "not-allowed" || err === "service-not-allowed") {
+          this.driveMicDenied = true;
+          this.syncDriveControlButtons();
+          this.updateDriveVoiceUI("idle", "마이크 권한이 필요합니다", "브라우저 마이크 허용 후 🎤 버튼을 누르거나 화면을 터치하세요");
+        }
+      };
+
+      rec.onend = () => {
+        rec.__running = false;
+        // 드라이브 모드가 켜져 있고 TTS 중이 아니라면 자동 재연결 (모바일 끊김 방지)
+        if (this.driveActive && this.driveMicEnabled && !this.driveIsSpeaking && !this.driveMicDenied && this.driveRecognition === rec) {
+          this.driveRestartTimer = setTimeout(() => {
+            if (this.driveActive && this.driveMicEnabled && !this.driveIsSpeaking && !this.driveMicDenied) {
+              this.initAndStartDriveRecognition();
+            }
+          }, 380);
+        }
+      };
+
+      this.driveRecognition = rec;
+      rec.start();
+    } catch (e) {
+      // 시작 직후 충돌 시 600ms 후 안전 재시도
+      if (this.driveActive && this.driveMicEnabled && !this.driveIsSpeaking && !this.driveMicDenied) {
+        this.driveRestartTimer = setTimeout(() => this.initAndStartDriveRecognition(), 600);
+      }
+    }
+  }
+
+  stopDriveRecognition() {
+    if (this.driveRestartTimer) {
+      clearTimeout(this.driveRestartTimer);
+      this.driveRestartTimer = null;
+    }
+    if (this.driveRecognition) {
+      const rec = this.driveRecognition;
+      this.driveRecognition = null;
+      rec.__running = false;
+      try {
+        rec.onend = null;
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.abort();
+      } catch (e) {
+        try { rec.stop(); } catch (e2) {}
+      }
+    }
+  }
+
+  isAmenVoiceCommand(rawText) {
+    if (!rawText) return false;
+    const norm = rawText.toLowerCase().replace(/\s+/g, "");
+    // 한국어/영어 "아멘" 및 차량 소음 속 유사 오인식 발음 허용
+    return /(아멘|아맨|아면|아멩|암엔|하멘|하맨|아명|amen|ahmen)/.test(norm);
+  }
+
+  isNextVoiceCommand(rawText) {
+    if (!rawText) return false;
+    const norm = rawText.toLowerCase().replace(/\s+/g, "");
+    return /(다음으로|다음기도|넘겨|넥스트|^다음$|\bnext\b)/.test(norm);
+  }
+
+  isPrevVoiceCommand(rawText) {
+    if (!rawText) return false;
+    const norm = rawText.toLowerCase().replace(/\s+/g, "");
+    return /(이전으로|이전기도|뒤로가|^이전$|\bback\b|\bprevious\b)/.test(norm);
+  }
+
+  triggerDriveNextByVoice(matchedWord) {
+    const now = Date.now();
+    if (now - this.driveLastTriggerTs < 1800) return;
+    this.driveLastTriggerTs = now;
+
+    // 이전 인식 버퍼 완전 비우기 (2칸 중복 넘김 원천 차단)
+    this.stopDriveRecognition();
+    this.flashDriveOverlay();
+    this.updateDriveVoiceUI("triggered", `✨ "${matchedWord}" 인식됨! 다음으로 이동합니다`, "");
+
+    setTimeout(() => {
+      if (!this.driveActive) return;
+      this.nextStep();
+    }, 220);
+  }
+
+  triggerDrivePrevByVoice() {
+    const now = Date.now();
+    if (now - this.driveLastTriggerTs < 1800) return;
+    this.driveLastTriggerTs = now;
+    this.stopDriveRecognition();
+    this.prevStep();
   }
 
   // ==========================================
