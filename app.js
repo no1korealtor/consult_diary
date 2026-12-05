@@ -262,6 +262,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 loadMyHistory();
                 loadHabitRecords();
                 syncReviewHistoryFromSupabase();
+                recordStudentAccess('visit');
             }
         }
 
@@ -358,6 +359,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             // 계정 전환/재로그인 시 이전 세션 캐시 및 동기화 플래그 초기화
             hasReviewSynced = false;
             isReviewSyncing = false;
+            hasLoadedStudentAccess = false;
+            studentAccessMap = {};
             currentExamDisplay = null;
             examRetryQueue = [];
             examRecentSubjects = [];
@@ -382,6 +385,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             loadWords();
             loadHabitRecords();
             syncReviewHistoryFromSupabase();
+            recordStudentAccess('login');
         }
 
         function logout() {
@@ -399,6 +403,30 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
 
         function isExamEligibleStudent() {
             return userNickname === '아람' || userNickname === '친구' || userNickname === '희진';
+        }
+
+        // 📡 학생 계정(아람·희진·친구) 로그인 및 앱 접속 시각 자동 기록
+        async function recordStudentAccess(trigger = 'visit') {
+            if (!isExamEligibleStudent()) return;
+            try {
+                const storageKey = 'study_lastAccessLog_' + userNickname;
+                const now = Date.now();
+                const lastTs = Number(localStorage.getItem(storageKey) || 0);
+                // 일반 앱 재접속(visit)은 10분 이내 중복 저장 방지, 비밀번호 로그인(login)은 즉시 기록
+                if (trigger !== 'login' && lastTs && (now - lastTs) < 10 * 60 * 1000) {
+                    return;
+                }
+                localStorage.setItem(storageKey, String(now));
+                const deviceType = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '') ? '모바일' : 'PC';
+                await supabaseClient.from('study_logs').insert([{
+                    subject: 'APP_ACCESS',
+                    content: trigger === 'login' ? `로그인 접속 (${deviceType})` : `앱 접속 (${deviceType})`,
+                    detail: JSON.stringify({ trigger, device: deviceType }),
+                    creator: userNickname
+                }]);
+            } catch (e) {
+                console.error('recordStudentAccess error:', e);
+            }
         }
 
         function isExamRewardEnabled() {
@@ -3659,8 +3687,8 @@ async function insertStudyLog(subject, content, detail) {
                 return;
             }
 
-            // DAILY_HABIT 및 CHILD_REWARD 기록은 단어 암기 그래프에 포함되지 않도록 필터링
-            const wordLogs = (data || []).filter(log => log.subject !== 'DAILY_HABIT' && log.subject !== 'CHILD_REWARD');
+            // DAILY_HABIT, CHILD_REWARD, APP_ACCESS 기록은 단어 암기/공부 그래프에 포함되지 않도록 필터링
+            const wordLogs = (data || []).filter(log => log.subject !== 'DAILY_HABIT' && log.subject !== 'CHILD_REWARD' && log.subject !== 'APP_ACCESS');
             renderHistory(wordLogs);
         }
 
@@ -4519,6 +4547,9 @@ async function insertStudyLog(subject, content, detail) {
             if ((userNickname === '아빠' || userNickname === '희진부모') && recentQuizLogs.length === 0) {
                 loadRecentQuizLogs();
             }
+            if (userNickname === '아빠' && !hasLoadedStudentAccess) {
+                loadStudentAccessStatus();
+            }
             renderHabitSection();
             if (userNickname === '아빠' || userNickname === '희진부모') {
                 currentMainTab = 'life';
@@ -4570,6 +4601,151 @@ async function insertStudyLog(subject, content, detail) {
         let isQuizLogsLoading = false;
         let aiAnalysisResult = null;
         let isAiAnalyzing = false;
+
+        // 📡 아빠 전용: 학생 3명(아람·희진·친구) 접속 및 최근 풀이 현황
+        const TRACKED_STUDENTS = ['아람', '희진', '친구'];
+        let studentAccessMap = {};
+        let isStudentAccessLoading = false;
+        let hasLoadedStudentAccess = false;
+
+        async function loadStudentAccessStatus() {
+            if (userNickname !== '아빠' || isStudentAccessLoading) return;
+            isStudentAccessLoading = true;
+            renderHabitSection();
+            try {
+                const todayStr = getLocalDateStr(new Date());
+                const accessPromise = supabaseClient
+                    .from('study_logs')
+                    .select('creator, subject, content, detail, created_at')
+                    .in('creator', TRACKED_STUDENTS)
+                    .eq('subject', 'APP_ACCESS')
+                    .order('created_at', { ascending: false })
+                    .limit(60);
+
+                const latestStudyPromises = TRACKED_STUDENTS.map(name =>
+                    supabaseClient
+                        .from('study_logs')
+                        .select('creator, subject, created_at')
+                        .eq('creator', name)
+                        .neq('subject', 'APP_ACCESS')
+                        .order('created_at', { ascending: false })
+                        .limit(1)
+                );
+
+                const [accessRes, ...studyResults] = await Promise.all([accessPromise, ...latestStudyPromises]);
+                const nextMap = {};
+                TRACKED_STUDENTS.forEach((name, idx) => {
+                    const res = studyResults[idx];
+                    const latestStudyRow = (res && !res.error && res.data && res.data[0]) ? res.data[0] : null;
+                    nextMap[name] = {
+                        latestAccess: null,
+                        todayAccessCount: 0,
+                        latestStudy: latestStudyRow
+                    };
+                });
+
+                if (accessRes && !accessRes.error && Array.isArray(accessRes.data)) {
+                    accessRes.data.forEach(row => {
+                        const slot = nextMap[row.creator];
+                        if (!slot) return;
+                        if (!slot.latestAccess) {
+                            slot.latestAccess = row;
+                        }
+                        if (row.created_at && getLocalDateStr(new Date(row.created_at)) === todayStr) {
+                            slot.todayAccessCount++;
+                        }
+                    });
+                }
+
+                studentAccessMap = nextMap;
+                hasLoadedStudentAccess = true;
+            } catch (e) {
+                console.error('loadStudentAccessStatus error:', e);
+            } finally {
+                isStudentAccessLoading = false;
+                renderHabitSection();
+            }
+        }
+
+        function formatCompactAccessTime(isoStr) {
+            if (!isoStr) return '';
+            const d = new Date(isoStr);
+            if (isNaN(d.getTime())) return '';
+            const todayStr = getLocalDateStr(new Date());
+            const yest = new Date();
+            yest.setDate(yest.getDate() - 1);
+            const yestStr = getLocalDateStr(yest);
+            const dateStr = getLocalDateStr(d);
+            const hh = String(d.getHours()).padStart(2, '0');
+            const mm = String(d.getMinutes()).padStart(2, '0');
+            if (dateStr === todayStr) return `오늘 ${hh}:${mm}`;
+            if (dateStr === yestStr) return `어제 ${hh}:${mm}`;
+            return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+        }
+
+        function generateStudentAccessCardHtml() {
+            if (userNickname !== '아빠') return '';
+            const todayStr = getLocalDateStr(new Date());
+
+            const itemsHtml = TRACKED_STUDENTS.map(name => {
+                const info = studentAccessMap[name] || {};
+                const acc = info.latestAccess || null;
+                const study = info.latestStudy || null;
+
+                let deviceLabel = '';
+                if (acc && acc.detail) {
+                    try {
+                        const parsed = JSON.parse(acc.detail);
+                        if (parsed && parsed.device) deviceLabel = ` (${parsed.device})`;
+                    } catch (e) {}
+                }
+
+                const accTimeStr = acc ? formatCompactAccessTime(acc.created_at) : '';
+                const studyTimeStr = study ? formatCompactAccessTime(study.created_at) : '';
+                const isAccToday = !!(acc && getLocalDateStr(new Date(acc.created_at)) === todayStr);
+                const isStudyToday = !!(study && getLocalDateStr(new Date(study.created_at)) === todayStr);
+
+                let badgeHtml = `<span class="student-access-badge none">⚪ 미접속</span>`;
+                let tileStateClass = 'state-none';
+                if (isAccToday) {
+                    badgeHtml = `<span class="student-access-badge today">🟢 오늘 접속</span>`;
+                    tileStateClass = 'state-today';
+                } else if (isStudyToday) {
+                    badgeHtml = `<span class="student-access-badge today">🟢 오늘 풀이</span>`;
+                    tileStateClass = 'state-today';
+                } else if (acc || study) {
+                    badgeHtml = `<span class="student-access-badge past">🟡 과거 기록</span>`;
+                    tileStateClass = 'state-past';
+                }
+
+                return `
+                    <div class="student-access-tile ${tileStateClass}">
+                        <div class="student-access-top">
+                            <span class="student-access-name">${escapeHtml(name)}</span>
+                            ${badgeHtml}
+                        </div>
+                        <div class="student-access-meta">
+                            <div>🚪 접속: <strong>${accTimeStr ? escapeHtml(accTimeStr + deviceLabel) : '기록 없음'}</strong></div>
+                            <div>✏️ 풀이: <strong>${studyTimeStr ? escapeHtml(studyTimeStr) : '기록 없음'}</strong></div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div class="student-access-card">
+                    <div class="student-access-header">
+                        <div class="student-access-title">👀 학생 최근 접속 현황 <span class="student-access-sub">(아람 · 희진 · 친구)</span></div>
+                        <button type="button" class="student-access-refresh-btn" onclick="loadStudentAccessStatus()" ${isStudentAccessLoading ? 'disabled' : ''}>
+                            ${isStudentAccessLoading ? '조회 중...' : '🔄 새로고침'}
+                        </button>
+                    </div>
+                    <div class="student-access-grid">
+                        ${itemsHtml}
+                    </div>
+                </div>
+            `;
+        }
 
         async function loadRecentQuizLogs() {
             if (isQuizLogsLoading) return;
@@ -5437,6 +5613,9 @@ async function insertStudyLog(subject, content, detail) {
                         <span>📊</span> 퀴즈 리포트 &amp; 보상 관리
                     </button>
                 </div>
+
+                <!-- 👀 학생 3명(아람·희진·친구) 최근 접속 & 풀이 현황 (아빠 전용) -->
+                ${generateStudentAccessCardHtml()}
 
                 ${currentDadSubTab === 'life' ? `
                 <!-- ================= 탭 1: 출결 & 생활 & 공부 태도 & 과제 (날짜별 통합 기록) ================= -->
