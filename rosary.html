@@ -1040,7 +1040,7 @@
     <section id="yeondoView" class="yeondo-view" style="display: none;">
       <!-- 상단 헤더 -->
       <header class="app-header yeondo-header">
-        <button id="btnYeondoBackToIntro" class="icon-btn home-btn" aria-label="처음 화면으로" title="처음 화면으로">
+        <button id="btnYeondoBackToIntro" class="icon-btn home-btn" onclick="if(window.rosaryApp){window.rosaryApp.switchView('intro');}else{directGoHome();}" aria-label="처음 화면으로" title="처음 화면으로">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
             <polyline points="9 22 9 12 15 12 15 22"></polyline>
@@ -1082,7 +1082,7 @@
           </div>
 
           <div style="margin-top: 30px; text-align: center;">
-            <button type="button" id="btnFinishYeondo" class="action-pill-btn gold" style="width: 100%; height: 46px; font-size: 0.95rem;">
+            <button type="button" id="btnFinishYeondo" onclick="if(window.rosaryApp){window.rosaryApp.switchView('intro');}else{directGoHome();}" class="action-pill-btn gold" style="width: 100%; height: 46px; font-size: 0.95rem;">
               위령 기도 마치기
             </button>
           </div>
@@ -1250,7 +1250,7 @@
           <button type="button" id="btnExitConfirmResume" class="action-pill-btn gold" style="width: 100%; min-height: 56px; padding: 12px 16px; font-size: 1.05rem; font-weight: 800; border-radius: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 14px rgba(243, 198, 105, 0.28); border: 2px solid rgba(243, 198, 105, 0.7); cursor: pointer;">
             <span style="font-size: 1.25rem;">🕊️</span> <span>기도 계속 바치기</span>
           </button>
-          <button type="button" id="btnExitConfirmLeave" class="action-pill-btn" style="width: 100%; min-height: 50px; padding: 10px 16px; font-size: 0.95rem; font-weight: 700; color: #E2E8F0; border-radius: 14px; border: 1.5px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.08); display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;">
+          <button type="button" id="btnExitConfirmLeave" onclick="if(window.rosaryApp){window.rosaryApp.saveProgress();window.rosaryApp.closeModals();window.rosaryApp.switchView('intro');}else{directGoHome();}" class="action-pill-btn" style="width: 100%; min-height: 50px; padding: 10px 16px; font-size: 0.95rem; font-weight: 700; color: #E2E8F0; border-radius: 14px; border: 1.5px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.08); display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;">
             <span>처음 화면으로 나가기</span>
           </button>
         </div>
@@ -1751,8 +1751,8 @@
       </div>
 
       <div class="completion-actions" style="display: flex; flex-direction: column; gap: 12px; margin-top: 6px;">
-        <button id="completionRestartBtn" class="action-pill-btn gold" style="width: 100%; min-height: 56px; padding: 12px 16px; font-size: 1.05rem; font-weight: 800; border-radius: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 14px rgba(243, 198, 105, 0.28); border: 2px solid rgba(243, 198, 105, 0.7); cursor: pointer;">
-          <span style="font-size: 1.25rem;">↺</span> <span>처음부터 다시 바치기</span>
+        <button type="button" id="completionRestartBtn" onclick="directCompletionReturnHome();" class="action-pill-btn gold" style="width: 100%; min-height: 56px; padding: 12px 16px; font-size: 1.05rem; font-weight: 800; border-radius: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 14px rgba(243, 198, 105, 0.28); border: 2px solid rgba(243, 198, 105, 0.7); cursor: pointer;">
+          <span style="font-size: 1.2rem;">🏠</span> <span>처음 화면으로 돌아가기</span>
         </button>
       </div>
     </div>
@@ -4678,22 +4678,16 @@ class RosaryApp {
 
     if (btnResume) {
       btnResume.addEventListener("click", () => {
-        if (exitModal) {
-          exitModal.classList.remove("show");
-          exitModal.style.display = "none";
-        }
+        this.closeModals();
       });
     }
 
     if (btnLeave) {
-      btnLeave.addEventListener("click", () => {
+      btnLeave.onclick = () => {
         this.saveProgress();
-        if (exitModal) {
-          exitModal.classList.remove("show");
-          exitModal.style.display = "none";
-        }
+        this.closeModals();
         this.switchView("intro");
-      });
+      };
     }
 
     // 5) 전역 에러 복구 안전망 (Auto-Recovery)
@@ -4709,10 +4703,7 @@ class RosaryApp {
     this.saveProgress();
     const exitModal = document.getElementById("exitConfirmModal");
     if (exitModal) {
-      exitModal.style.zIndex = "100001";
-      exitModal.style.display = "flex";
-      void exitModal.offsetWidth;
-      exitModal.classList.add("show");
+      this.openModal(exitModal);
     } else {
       this.switchView("intro");
     }
@@ -4782,10 +4773,12 @@ class RosaryApp {
       }
     } else {
       this.stopDriveMode();
+      this.closeModals();
       hideEl(pv);
       hideEl(yv);
       hideEl(vv);
       showEl(iv);
+      try { if (iv) iv.scrollTop = 0; window.scrollTo(0, 0); } catch(e) {}
       try { this.updateIntroView(); } catch(e){ console.error(e); }
       try { this.renderCommunityStats(); } catch(e){ console.error(e); }
     }
@@ -7670,6 +7663,7 @@ showCrucifixKissOverlay(onComplete) {
         this.primeDriveAudioAndTts();
         this.driveMicEnabled = !this.driveMicEnabled;
         this.driveMicDenied = false;
+        this._driveGUMTried = false;
         this.syncDriveControlButtons();
         if (this.driveMicEnabled) {
           if (!this.driveIsSpeaking) {
@@ -7720,15 +7714,15 @@ showCrucifixKissOverlay(onComplete) {
         this.toggleYeondoAudio();
       });
     }
-if (this.dom.btnYeondoBackToIntro) {
-      this.dom.btnYeondoBackToIntro.addEventListener("click", () => {
-                this.switchView("intro");
-      });
+    if (this.dom.btnYeondoBackToIntro) {
+      this.dom.btnYeondoBackToIntro.onclick = () => {
+        this.switchView("intro");
+      };
     }
     if (this.dom.btnFinishYeondo) {
-      this.dom.btnFinishYeondo.addEventListener("click", () => {
-                this.switchView("intro");
-      });
+      this.dom.btnFinishYeondo.onclick = () => {
+        this.switchView("intro");
+      };
     }
     if (this.dom.btnYeondoCondolenceTab) {
       this.dom.btnYeondoCondolenceTab.addEventListener("click", () => {
@@ -8028,22 +8022,22 @@ if (this.dom.btnYeondoBackToIntro) {
       });
     }
 
-    // 8) 다시 시작하기 (완료 모달)
+    // 8) 처음 화면으로 돌아가기 (완료 모달)
     const completionRestartBtn = document.getElementById("completionRestartBtn");
     if (completionRestartBtn) {
-      completionRestartBtn.addEventListener("click", () => {
-        if (this.dom.completionModal) this.dom.completionModal.classList.remove("show");
+      completionRestartBtn.onclick = () => {
+        this.closeModals();
         this.clearProgress();
         this.sessionCompletedDecades = new Set();
         this.currentIndex = 0;
         this.switchView("intro");
-      });
+      };
     }
     const completionReviewBtn = document.getElementById("completionReviewBtn");
     if (completionReviewBtn) {
-      completionReviewBtn.addEventListener("click", () => {
-        if (this.dom.completionModal) this.dom.completionModal.classList.remove("show");
-      });
+      completionReviewBtn.onclick = () => {
+        this.closeModals();
+      };
     }
 
     // 9) 구원송 선택 이벤트
@@ -8492,6 +8486,10 @@ if (this.dom.btnYeondoBackToIntro) {
     document.querySelectorAll(".modal-backdrop, .completion-modal").forEach(m => {
       m.classList.remove("show");
       m.style.setProperty("display", "none", "important");
+      m.style.setProperty("visibility", "hidden", "important");
+      m.style.setProperty("opacity", "0", "important");
+      m.style.setProperty("pointer-events", "none", "important");
+      m.style.setProperty("z-index", "-1", "important");
     });
   }
 
@@ -9096,9 +9094,36 @@ if (this.dom.btnYeondoBackToIntro) {
         rec.__running = false;
         const err = event && event.error;
         if (err === "not-allowed" || err === "service-not-allowed") {
+          // 일부 모바일 브라우저/WebView에서 getUserMedia로 명시적 권한 팝업을 1회 시도
+          if (!this._driveGUMTried && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            this._driveGUMTried = true;
+            navigator.mediaDevices.getUserMedia({ audio: true })
+              .then((stream) => {
+                try { stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+                this.driveMicDenied = false;
+                this.syncDriveControlButtons();
+                if (this.driveActive && this.driveMicEnabled && !this.driveIsSpeaking) {
+                  setTimeout(() => this.initAndStartDriveRecognition(), 250);
+                }
+              })
+              .catch(() => {
+                this.driveMicDenied = true;
+                this.syncDriveControlButtons();
+                this.updateDriveVoiceUI(
+                  "idle",
+                  "마이크 권한이 차단되어 있습니다",
+                  "원스토어 앱은 마이크 권한이 없을 수 있어 Chrome에서 열거나 화면 터치로 진행해 주세요"
+                );
+              });
+            return;
+          }
           this.driveMicDenied = true;
           this.syncDriveControlButtons();
-          this.updateDriveVoiceUI("idle", "마이크 권한이 필요합니다", "브라우저 마이크 허용 후 🎤 버튼을 누르거나 화면을 터치하세요");
+          this.updateDriveVoiceUI(
+            "idle",
+            "마이크 권한이 차단되어 있습니다",
+            "원스토어 앱은 마이크 권한이 없을 수 있어 Chrome에서 열거나 화면 터치로 진행해 주세요"
+          );
         }
       };
 
@@ -10746,7 +10771,31 @@ function closeAllModalsDirect() {
   document.querySelectorAll(".modal-backdrop, .completion-modal").forEach(function(m) {
     m.classList.remove("show");
     m.style.setProperty("display", "none", "important");
+    m.style.setProperty("visibility", "hidden", "important");
+    m.style.setProperty("opacity", "0", "important");
+    m.style.setProperty("pointer-events", "none", "important");
+    m.style.setProperty("z-index", "-1", "important");
   });
+}
+
+function directCompletionReturnHome() {
+  try {
+    closeAllModalsDirect();
+    if (window.rosaryApp) {
+      if (typeof window.rosaryApp.closeModals === "function") window.rosaryApp.closeModals();
+      if (typeof window.rosaryApp.clearProgress === "function") window.rosaryApp.clearProgress();
+      window.rosaryApp.sessionCompletedDecades = new Set();
+      window.rosaryApp.currentIndex = 0;
+      if (typeof window.rosaryApp.switchView === "function") {
+        window.rosaryApp.switchView("intro");
+        return;
+      }
+    }
+    directGoHome();
+  } catch (e) {
+    console.error("directCompletionReturnHome error:", e);
+    directGoHome();
+  }
 }
 
 function closeModalsFromUserAction() {
@@ -11281,12 +11330,16 @@ function directGoHome() {
   try {
     closeAllModalsDirect();
     if (window.rosaryApp) {
+      if (typeof window.rosaryApp.stopDriveMode === "function") window.rosaryApp.stopDriveMode();
       if (typeof window.rosaryApp.saveProgress === "function") window.rosaryApp.saveProgress();
       if (typeof window.rosaryApp.switchView === "function") window.rosaryApp.switchView("intro");
     }
     var pv = document.getElementById("prayerView");
     var yv = document.getElementById("yeondoView");
+    var vv = document.getElementById("viaCrucisView");
+    var dm = document.getElementById("driveModeOverlay");
     var iv = document.getElementById("introView");
+    if (dm) dm.classList.remove("active", "amen-flash");
     if (pv) {
       pv.style.setProperty("display", "none", "important");
       pv.style.setProperty("visibility", "hidden", "important");
@@ -11297,11 +11350,17 @@ function directGoHome() {
       yv.style.setProperty("visibility", "hidden", "important");
       yv.style.setProperty("z-index", "-1", "important");
     }
+    if (vv) {
+      vv.style.setProperty("display", "none", "important");
+      vv.style.setProperty("visibility", "hidden", "important");
+      vv.style.setProperty("z-index", "-1", "important");
+    }
     if (iv) {
       iv.style.setProperty("display", "flex", "important");
       iv.style.setProperty("visibility", "visible", "important");
       iv.style.setProperty("opacity", "1", "important");
       iv.style.setProperty("z-index", "999", "important");
+      try { iv.scrollTop = 0; window.scrollTo(0, 0); } catch(err) {}
     }
   } catch(e) {
     console.error(e);
