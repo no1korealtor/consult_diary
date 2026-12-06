@@ -8500,10 +8500,10 @@ showCrucifixKissOverlay(onComplete) {
     document.querySelectorAll(".modal-backdrop, .completion-modal").forEach(m => {
       m.classList.remove("show");
       m.style.setProperty("display", "none", "important");
-      m.style.setProperty("visibility", "hidden", "important");
-      m.style.setProperty("opacity", "0", "important");
-      m.style.setProperty("pointer-events", "none", "important");
-      m.style.setProperty("z-index", "-1", "important");
+      m.style.removeProperty("visibility");
+      m.style.removeProperty("opacity");
+      m.style.removeProperty("pointer-events");
+      m.style.removeProperty("z-index");
     });
   }
 
@@ -10882,10 +10882,10 @@ function closeAllModalsDirect() {
   document.querySelectorAll(".modal-backdrop, .completion-modal").forEach(function(m) {
     m.classList.remove("show");
     m.style.setProperty("display", "none", "important");
-    m.style.setProperty("visibility", "hidden", "important");
-    m.style.setProperty("opacity", "0", "important");
-    m.style.setProperty("pointer-events", "none", "important");
-    m.style.setProperty("z-index", "-1", "important");
+    m.style.removeProperty("visibility");
+    m.style.removeProperty("opacity");
+    m.style.removeProperty("pointer-events");
+    m.style.removeProperty("z-index");
   });
 }
 
@@ -10940,15 +10940,7 @@ function directOpenTracker() {
     }
     var m = document.getElementById('trackerModal');
     if (m) {
-      window.__userModalOpened = true;
-      window.__lastModalOpenedTs = Date.now();
-      m.classList.add('show');
-      m.style.setProperty('display', 'flex', 'important');
-      m.style.setProperty('opacity', '1', 'important');
-      m.style.setProperty('pointer-events', 'auto', 'important');
-      m.style.setProperty('z-index', '99999', 'important');
-      var s = m.querySelector('.bottom-sheet');
-      if (s) s.style.setProperty('transform', 'translateY(0)', 'important');
+      forceShowModalDirect(m);
     }
   } catch(e) {}
 }
@@ -10966,17 +10958,7 @@ function directOpenSettings() {
     closeAllModalsDirect();
     var m = document.getElementById('settingsModal');
     if (m) {
-      window.__userModalOpened = true;
-      window.__lastModalOpenedTs = Date.now();
-      m.classList.add('show');
-      m.style.setProperty('display', 'flex', 'important');
-      m.style.setProperty('opacity', '1', 'important');
-      m.style.setProperty('pointer-events', 'auto', 'important');
-      m.style.setProperty('z-index', '99999', 'important');
-      var s = m.querySelector('.bottom-sheet');
-      if (s) {
-        s.style.setProperty('transform', 'translateY(0)', 'important');
-      }
+      forceShowModalDirect(m);
     }
   } catch(e) {
     console.error('openSettingsDirect error:', e);
@@ -11132,11 +11114,7 @@ function openLiturgicalColorModalDirect() {
     closeAllModalsDirect();
     var m = document.getElementById("liturgicalColorModal");
     if (m) {
-      window.__userModalOpened = true;
-      window.__lastModalOpenedTs = Date.now();
-      m.classList.add("show");
-      m.style.setProperty("display", "flex", "important");
-      m.style.setProperty("opacity", "1", "important");
+      forceShowModalDirect(m);
     }
   } catch(e) {}
 }
@@ -11233,12 +11211,7 @@ function openViaCrucisStationModal() {
   try {
     var m = document.getElementById("viaCrucisStationModal");
     if (m) {
-      window.__userModalOpened = true;
-      window.__lastModalOpenedTs = Date.now();
-      m.classList.add("show");
-      m.style.setProperty("display", "flex", "important");
-      m.style.setProperty("visibility", "visible", "important");
-      m.style.setProperty("opacity", "1", "important");
+      forceShowModalDirect(m);
     }
   } catch(e) {
     console.error("openViaCrucisStationModal error:", e);
@@ -11351,13 +11324,10 @@ function directPrevStep() {
 
 function openWydModal() {
   try {
+    closeAllModalsDirect();
     var modal = document.getElementById("wydModal");
     if (modal) {
-      window.__userModalOpened = true;
-      window.__lastModalOpenedTs = Date.now();
-      modal.classList.add("show");
-      modal.style.setProperty("display", "flex", "important");
-      modal.style.setProperty("z-index", "1200", "important");
+      forceShowModalDirect(modal);
     }
   } catch(e) {
     console.error("openWydModal error:", e);
@@ -11370,6 +11340,10 @@ function closeWydModal() {
     if (modal) {
       modal.classList.remove("show");
       modal.style.setProperty("display", "none", "important");
+      modal.style.removeProperty("visibility");
+      modal.style.removeProperty("opacity");
+      modal.style.removeProperty("pointer-events");
+      modal.style.removeProperty("z-index");
     }
   } catch(e) {
     console.error("closeWydModal error:", e);
