@@ -7661,9 +7661,23 @@ showCrucifixKissOverlay(onComplete) {
       this.dom.btnDriveMicToggle.addEventListener("click", (e) => {
         e.stopPropagation();
         this.primeDriveAudioAndTts();
+        if (this.driveMicDenied && window.AndroidSpeech && typeof window.AndroidSpeech.openAppSettings === "function") {
+          // 권한이 이미 거부된 상태라면 다시 1회 요청 시도 (영구 거부 시 앱 설정 열기)
+          if (this._androidMicRetryOnce) {
+            window.AndroidSpeech.openAppSettings();
+            return;
+          }
+          this._androidMicRetryOnce = true;
+          this.driveMicEnabled = true;
+          this.driveMicDenied = false;
+          this.syncDriveControlButtons();
+          if (!this.driveIsSpeaking) this.initAndStartDriveRecognition();
+          return;
+        }
         this.driveMicEnabled = !this.driveMicEnabled;
         this.driveMicDenied = false;
         this._driveGUMTried = false;
+        this._androidMicRetryOnce = false;
         this.syncDriveControlButtons();
         if (this.driveMicEnabled) {
           if (!this.driveIsSpeaking) {
@@ -8938,6 +8952,11 @@ showCrucifixKissOverlay(onComplete) {
       this.driveSpeakWatchdog = null;
     }
     try {
+      if (window.AndroidTts && typeof window.AndroidTts.stop === "function") {
+        window.AndroidTts.stop();
+      }
+    } catch (e) {}
+    try {
       if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -8948,8 +8967,10 @@ showCrucifixKissOverlay(onComplete) {
     this.stopDriveTts();
     if (!this.driveActive) return;
 
+    const hasNativeTts = !!(window.AndroidTts && typeof window.AndroidTts.speak === "function");
+    const hasWebTts = "speechSynthesis" in window;
     const script = (this.driveTtsEnabled || force) ? this.getDriveSpeechScript(step, force) : "";
-    if (!script || !("speechSynthesis" in window)) {
+    if (!script || (!hasNativeTts && !hasWebTts)) {
       // 낭독할 내용이 없으면 바로 마이크 듣기 모드 유지
       if (this.driveMicEnabled) {
         this.initAndStartDriveRecognition();
@@ -8997,6 +9018,23 @@ showCrucifixKissOverlay(onComplete) {
       }
     };
 
+    const estMs = Math.max(4500, Math.min(45000, script.length * 145 + 3500));
+
+    // 1순위: 원스토어 안드로이드 앱 네이티브 TTS 브릿지 (LG V50 등 모든 기종 100% 또렷한 음성)
+    if (hasNativeTts) {
+      try {
+        window.__onAndroidTtsDone = (sid) => {
+          if (Number(sid) === sessionId) {
+            finishSpeaking();
+          }
+        };
+        this.driveSpeakWatchdog = setTimeout(finishSpeaking, estMs);
+        window.AndroidTts.speak(script, isEn ? "en-US" : "ko-KR", sessionId);
+        return;
+      } catch (e) {}
+    }
+
+    // 2순위: 일반 웹 브라우저 Web Speech Synthesis
     try {
       const utter = new SpeechSynthesisUtterance(script);
       utter.lang = isEn ? "en-US" : "ko-KR";
@@ -9015,7 +9053,6 @@ showCrucifixKissOverlay(onComplete) {
       utter.onerror = finishSpeaking;
 
       // 일부 모바일 브라우저에서 onend가 누락될 때를 대비한 안전 워치독
-      const estMs = Math.max(4500, Math.min(45000, script.length * 145 + 3500));
       this.driveSpeakWatchdog = setTimeout(finishSpeaking, estMs);
 
       window.speechSynthesis.speak(utter);
@@ -9031,6 +9068,75 @@ showCrucifixKissOverlay(onComplete) {
       this.driveRestartTimer = null;
     }
 
+    // 1순위: 원스토어 안드로이드 앱 네이티브 SpeechRecognizer 브릿지 (LG V50 등 WebView 완벽 지원)
+    if (window.AndroidSpeech && typeof window.AndroidSpeech.start === "function") {
+      if (this.driveMicDenied) return;
+      const lang = this.settings.lang === "en" ? "en-US" : "ko-KR";
+
+      window.__onAndroidSpeechResult = (text, isFinal) => {
+        if (!this.driveActive || !this.driveMicEnabled || this.driveIsSpeaking) return;
+        const now = Date.now();
+        if (now - this.driveLastTriggerTs < 1800) return;
+        const cleanText = (text || "").trim();
+        if (!cleanText) return;
+
+        if (this.isAmenVoiceCommand(cleanText)) {
+          this.triggerDriveNextByVoice(this.settings.lang === "en" ? "Amen" : "아멘");
+          return;
+        }
+        if (this.isNextVoiceCommand(cleanText)) {
+          this.triggerDriveNextByVoice(this.settings.lang === "en" ? "Next" : "다음");
+          return;
+        }
+        if (this.isPrevVoiceCommand(cleanText) && isFinal) {
+          this.triggerDrivePrevByVoice();
+          return;
+        }
+        if (this.dom.driveHeardText) {
+          this.dom.driveHeardText.textContent = `들린 소리: "${cleanText.slice(-22)}"`;
+        }
+      };
+
+      window.__onAndroidSpeechState = (state, detail) => {
+        if (!this.driveActive) return;
+        if (state === "listening") {
+          this.driveMicDenied = false;
+          this.driveMicUnsupported = false;
+          this.syncDriveControlButtons();
+        } else if (state === "denied") {
+          this.driveMicDenied = true;
+          this.syncDriveControlButtons();
+          this.updateDriveVoiceUI(
+            "idle",
+            "마이크 권한 허용이 필요합니다",
+            "하단 🎤 버튼을 다시 눌러 권한을 허용하거나 화면 중앙을 터치하세요"
+          );
+        } else if (state === "unsupported") {
+          this.driveMicUnsupported = true;
+          this.syncDriveControlButtons();
+          this.updateDriveVoiceUI(
+            "idle",
+            "이 기기에 음성인식 서비스가 없습니다",
+            "화면 중앙 어디든 터치해서 다음으로 넘겨주세요"
+          );
+        } else if (state === "ended") {
+          if (this.driveActive && this.driveMicEnabled && !this.driveIsSpeaking && !this.driveMicDenied) {
+            this.driveRestartTimer = setTimeout(() => {
+              if (this.driveActive && this.driveMicEnabled && !this.driveIsSpeaking && !this.driveMicDenied) {
+                try { window.AndroidSpeech.start(lang); } catch (e) {}
+              }
+            }, 380);
+          }
+        }
+      };
+
+      try {
+        window.AndroidSpeech.start(lang);
+      } catch (e) {}
+      return;
+    }
+
+    // 2순위: 일반 웹 브라우저 Web Speech API
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       this.driveMicUnsupported = true;
@@ -9112,7 +9218,7 @@ showCrucifixKissOverlay(onComplete) {
                 this.updateDriveVoiceUI(
                   "idle",
                   "마이크 권한이 차단되어 있습니다",
-                  "원스토어 앱은 마이크 권한이 없을 수 있어 Chrome에서 열거나 화면 터치로 진행해 주세요"
+                  "원스토어 앱은 최신 버전 업데이트 후 허용하거나 화면 터치로 진행해 주세요"
                 );
               });
             return;
@@ -9122,7 +9228,7 @@ showCrucifixKissOverlay(onComplete) {
           this.updateDriveVoiceUI(
             "idle",
             "마이크 권한이 차단되어 있습니다",
-            "원스토어 앱은 마이크 권한이 없을 수 있어 Chrome에서 열거나 화면 터치로 진행해 주세요"
+            "원스토어 앱은 최신 버전 업데이트 후 허용하거나 화면 터치로 진행해 주세요"
           );
         }
       };
@@ -9154,6 +9260,11 @@ showCrucifixKissOverlay(onComplete) {
       clearTimeout(this.driveRestartTimer);
       this.driveRestartTimer = null;
     }
+    try {
+      if (window.AndroidSpeech && typeof window.AndroidSpeech.stop === "function") {
+        window.AndroidSpeech.stop();
+      }
+    } catch (e) {}
     if (this.driveRecognition) {
       const rec = this.driveRecognition;
       this.driveRecognition = null;
