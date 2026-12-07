@@ -109,14 +109,103 @@
       align-items: center;
       gap: 8px;
     }
-    .drive-top-btn {
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      color: #E2E8F0;
-      font-size: 0.78rem;
+    /* 첫 화면 하단 일반 / 드라이브 2버튼 분리 CTA */
+    .intro-bottom-bar {
+      display: flex !important;
+      flex-direction: row !important;
+      align-items: stretch !important;
+      gap: 8px !important;
+    }
+    .intro-bottom-bar .intro-main-start-btn {
+      flex: 1.32 !important;
+      width: auto !important;
+      min-width: 0 !important;
+      padding-left: 12px !important;
+      padding-right: 12px !important;
+    }
+    .intro-drive-start-btn {
+      flex: 0.95;
+      min-height: 54px;
+      border-radius: 16px;
+      border: 1.6px solid rgba(56, 189, 248, 0.65);
+      background: linear-gradient(135deg, #0F2942 0%, #0A192F 100%);
+      color: #E0F2FE;
+      font-size: 0.94rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 0 10px;
+      cursor: pointer;
+      box-shadow: 0 4px 16px rgba(14, 165, 233, 0.28);
+      white-space: nowrap;
+      transition: transform 0.15s ease, box-shadow 0.2s ease;
+    }
+    .intro-drive-start-btn:active {
+      transform: scale(0.97);
+    }
+
+    /* 🚗 드라이브 전용 초거대 이어하기 / 처음부터 모달 (카플레이 스타일) */
+    .drive-confirm-sheet {
+      background: #070A10 !important;
+      border: 1.5px solid rgba(243, 198, 105, 0.45) !important;
+      max-width: 440px !important;
+      padding: 20px 18px 24px !important;
+      text-align: center;
+    }
+    .drive-huge-btn {
+      width: 100%;
+      border-radius: 20px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 14px 16px;
+      box-sizing: border-box;
+      transition: transform 0.14s ease;
+    }
+    .drive-huge-btn:active {
+      transform: scale(0.98);
+    }
+    .drive-huge-btn.resume {
+      min-height: 92px;
+      background: linear-gradient(135deg, #F5C869 0%, #D99B26 100%);
+      border: 2px solid #FEF08A;
+      color: #0B0F19;
+      box-shadow: 0 8px 24px rgba(243, 198, 105, 0.35);
+    }
+    .drive-huge-btn.restart {
+      min-height: 78px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 2px solid rgba(56, 189, 248, 0.55);
+      color: #E0F2FE;
+    }
+    .drive-huge-btn-title {
+      font-size: 1.24rem;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .drive-huge-btn-sub {
+      font-size: 0.84rem;
       font-weight: 700;
-      padding: 7px 11px;
-      border-radius: 10px;
+      opacity: 0.86;
+    }
+
+    .drive-top-btn {
+      background: rgba(255, 255, 255, 0.1);
+      border: 1.5px solid rgba(255, 255, 255, 0.22);
+      color: #F1F5F9;
+      font-size: 0.86rem;
+      font-weight: 800;
+      min-height: 42px;
+      padding: 8px 13px;
+      border-radius: 12px;
       cursor: pointer;
     }
     .drive-top-btn.exit {
@@ -308,35 +397,35 @@
       flex-shrink: 0;
     }
     .drive-ctrl-btn {
-      min-height: 54px;
-      border-radius: 14px;
-      border: 1.5px solid rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.07);
-      color: #F1F5F9;
-      font-size: 0.86rem;
-      font-weight: 800;
+      min-height: 74px;
+      border-radius: 16px;
+      border: 1.8px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.09);
+      color: #F8FAFC;
+      font-size: 0.98rem;
+      font-weight: 900;
       cursor: pointer;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 2px;
-      padding: 6px 8px;
+      gap: 4px;
+      padding: 8px 8px;
     }
     .drive-ctrl-btn.on {
-      border-color: rgba(52, 211, 153, 0.55);
-      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(52, 211, 153, 0.65);
+      background: rgba(16, 185, 129, 0.2);
       color: #A7F3D0;
     }
     .drive-ctrl-btn.tts-on {
-      border-color: rgba(243, 198, 105, 0.55);
-      background: rgba(243, 198, 105, 0.15);
+      border-color: rgba(243, 198, 105, 0.65);
+      background: rgba(243, 198, 105, 0.18);
       color: #FDE68A;
     }
     .drive-ctrl-btn small {
-      font-size: 0.66rem;
-      font-weight: 600;
-      opacity: 0.85;
+      font-size: 0.72rem;
+      font-weight: 700;
+      opacity: 0.88;
     }
   </style>
 </head>
@@ -833,12 +922,16 @@
 
       </div>
 
-      <!-- 플로팅 하단 메인 기도 시작 CTA 버튼 -->
+      <!-- 플로팅 하단 메인 기도 시작 CTA 버튼 (일반 기도 / 드라이브 모드 분리) -->
       <footer class="intro-bottom-bar">
         <button type="button" id="btnStartPrayer" class="intro-main-start-btn" onclick="triggerStartPrayerSafely(event);" style="position:relative; z-index:100; cursor:pointer;">
           <span class="start-rose-icon">🌹</span>
           <span id="btnStartPrayerText">묵주기도 시작하기</span>
           <span class="start-arrow">❯</span>
+        </button>
+        <button type="button" id="btnStartDriveMode" class="intro-drive-start-btn" onclick="triggerStartDriveModeSafely(event);" style="position:relative; z-index:100; cursor:pointer;" aria-label="드라이브 모드 시작">
+          <span style="font-size: 1.15rem;">🚗</span>
+          <span id="btnStartDriveModeText">드라이브 모드</span>
         </button>
       </footer>
     </section>
@@ -1198,7 +1291,7 @@
           <div id="resumeConfirmStep" style="font-size: 0.82rem; color: var(--text-secondary);">제1단 · 성모송 3/10</div>
         </div>
 
-        <!-- 이어하기 묵주 상태 선택 (실물 묵주 vs 터치 vs 드라이브 모드 전환) -->
+        <!-- 이어하기 묵주 상태 선택 (실물 묵주 vs 터치 모드 전환) -->
         <div id="resumeModeSelectorBox" style="margin-bottom: 16px; text-align: left;">
           <div style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 6px; font-weight: 600;">
             이어할 기도 방식 선택:
@@ -1211,13 +1304,6 @@
               <span>📱 묵주 없음 (터치)</span>
             </button>
           </div>
-          <button type="button" id="btnResumeModeDrive" class="drive-mode-btn-option">
-            <div>
-              <div style="font-size: 0.84rem; font-weight: 800; line-height: 1.25;">🚗 드라이브 모드 (음성)</div>
-              <small style="display: block; font-size: 0.7rem; opacity: 0.82; margin-top: 2px;">"아멘"으로 자동 카운팅 · 각 단 1회 스마트 낭독</small>
-            </div>
-            <span class="drive-mode-pill-badge">운전 안전</span>
-          </button>
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 14px; margin-top: 6px;">
@@ -1260,6 +1346,34 @@
       </div>
     </div>
 
+    <!-- 6.10-B 🚗 드라이브 모드 전용 초거대 이어하기/새로시작 모달 (묵주 유무 질문 없음 · 카플레이 스타일) -->
+    <div id="driveStartConfirmModal" class="modal-backdrop" style="display: none;">
+      <div class="bottom-sheet drive-confirm-sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-size: 2.3rem; margin: 2px 0 6px;">🚗</div>
+        <div class="sheet-title" style="margin-bottom: 4px; font-size: 1.25rem; color: #FFFFFF;">드라이브 모드 시작</div>
+        <p style="font-size: 0.86rem; color: #94A3B8; margin: 0 0 18px; word-break: keep-all;">
+          진행 중인 기도가 있습니다. 원하시는 버튼을 크게 눌러 바로 출발하세요.
+        </p>
+
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          <button type="button" id="btnDriveResumeNow" class="drive-huge-btn resume">
+            <span class="drive-huge-btn-title"><span>🚗</span> <span>이어서 바로 시작</span></span>
+            <span id="driveConfirmSavedSummary" class="drive-huge-btn-sub">환희의 신비 · 제1단</span>
+          </button>
+
+          <button type="button" id="btnDriveRestartNow" class="drive-huge-btn restart">
+            <span class="drive-huge-btn-title"><span>↺</span> <span>처음부터 바로 시작</span></span>
+            <span class="drive-huge-btn-sub">기존 기록을 지우고 1단계부터 음성 진행</span>
+          </button>
+
+          <button type="button" id="btnDriveConfirmCancel" class="action-pill-btn" onclick="closeModalsFromUserAction();" style="width: 100%; min-height: 52px; font-size: 0.96rem; font-weight: 700; color: #94A3B8; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px; cursor: pointer;">
+            닫기
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- 6.11 기도 시작 준비 모달 (실물 묵주 유무 확인 & 기도 지향 마음에 담기) -->
     <div id="prayerPrepModal" class="modal-backdrop" style="display: none;">
       <div class="bottom-sheet" style="max-width: 440px; text-align: left;">
@@ -1272,11 +1386,11 @@
           </p>
         </div>
 
-        <!-- 1. 기도 방식 선택 카드 (실물 묵주 / 화면 터치 / 드라이브 음성) -->
+        <!-- 1. 실물 묵주 소지 여부 선택 카드 (필수 확인) -->
         <div style="background: rgba(243, 198, 105, 0.08); border: 1.5px solid rgba(243, 198, 105, 0.35); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px;">
           <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
             <span style="font-size: 0.86rem; font-weight: 800; color: var(--gold-light); display: flex; align-items: center; gap: 5px;">
-              <span>📿</span> <span>어떻게 기도하시겠어요?</span>
+              <span>📿</span> <span>손에 실물 묵주가 있으신가요?</span>
             </span>
             <span style="font-size: 0.7rem; color: var(--gold-primary); background: rgba(243,198,105,0.18); padding: 2px 6px; border-radius: 8px; font-weight: 700;">방식 선택</span>
           </div>
@@ -1291,14 +1405,6 @@
               <small style="display: block; font-size: 0.68rem; opacity: 0.85; margin-top: 3px; line-height: 1.2;">화면 알 하나씩 카운트</small>
             </button>
           </div>
-
-          <button type="button" id="btnPrepModeDrive" class="drive-mode-btn-option" style="margin-top: 8px;">
-            <div>
-              <div style="font-size: 0.88rem; font-weight: 800; line-height: 1.3;">🚗 드라이브 모드 (음성 "아멘" 진행)</div>
-              <small style="display: block; font-size: 0.7rem; opacity: 0.86; margin-top: 2px; line-height: 1.3;">묵주 없이 "아멘"으로 자동 카운팅 · 중복 없는 1회 낭독</small>
-            </div>
-            <span class="drive-mode-pill-badge">운전 안전</span>
-          </button>
         </div>
 
         <!-- 2. 오늘 바칠 기도 지향을 담는 공간 (마음에 담는 공간 & 공동체 함께 기도) -->
@@ -3768,6 +3874,15 @@ class RosaryApp {
       // 인트로 하단 시작 버튼
       btnStartPrayer: document.getElementById("btnStartPrayer"),
       btnStartPrayerText: document.getElementById("btnStartPrayerText"),
+      btnStartDriveMode: document.getElementById("btnStartDriveMode"),
+      btnStartDriveModeText: document.getElementById("btnStartDriveModeText"),
+
+      // 🚗 드라이브 모드 전용 초거대 시작 확인 모달
+      driveStartConfirmModal: document.getElementById("driveStartConfirmModal"),
+      driveConfirmSavedSummary: document.getElementById("driveConfirmSavedSummary"),
+      btnDriveResumeNow: document.getElementById("btnDriveResumeNow"),
+      btnDriveRestartNow: document.getElementById("btnDriveRestartNow"),
+      btnDriveConfirmCancel: document.getElementById("btnDriveConfirmCancel"),
 
       // 기도 시작 준비 모달
       prayerPrepModal: document.getElementById("prayerPrepModal"),
@@ -4096,6 +4211,9 @@ class RosaryApp {
 
     if (this.dom.introPrayerTypeTitle) {
       this.dom.introPrayerTypeTitle.textContent = isEn ? "Prayer Devotion" : "기도 선택 (Devotion)";
+    }
+    if (this.dom.btnStartDriveModeText) {
+      this.dom.btnStartDriveModeText.textContent = isEn ? "Drive Mode" : "드라이브 모드";
     }
     if (this.dom.btnPrayerTypeRosary) {
       this.dom.btnPrayerTypeRosary.textContent = isEn ? "🌹 Holy Rosary (5 Decades)" : "🌹 성모 묵주기도 (5단)";
@@ -4815,6 +4933,61 @@ class RosaryApp {
     }
   }
 
+  // 🚗 드라이브 모드 전용 시작 요청 (묵주 유무·지향 질문 없이 최소화·단순화)
+  handleStartDriveModeRequest() {
+    try {
+      this.primeDriveAudioAndTts();
+      if (this.currentPrayerType === "yeondo") {
+        this.switchView("yeondo");
+        return;
+      }
+      const saved = this.loadSavedProgress();
+      const hasActiveProgress = this.isSavedProgressActive(saved);
+
+      if (hasActiveProgress) {
+        // 진행 중인 기도가 있으면 묵주 질문 없이 '이어서 / 처음부터' 초대형 2버튼 모달만 표시
+        this.showDriveStartConfirmModal(saved);
+      } else {
+        // 기록이 없으면 1탭으로 즉시 드라이브 화면 바로 출발!
+        this.setPrayerMode("drive");
+        this.startPrayer(true);
+      }
+    } catch (err) {
+      console.error("handleStartDriveModeRequest error:", err);
+      this.setPrayerMode("drive");
+      this.startPrayer(true);
+    }
+  }
+
+  showDriveStartConfirmModal(saved) {
+    try {
+      const isEn = this.settings.lang === "en";
+      const isDm = saved && saved.prayerType === "divine_mercy";
+      let mysteryLabel = "";
+      if (isDm) {
+        mysteryLabel = isEn ? "Divine Mercy" : "하느님 자비의 기도";
+      } else {
+        const mysteries = (typeof MYSTERIES !== "undefined" && (MYSTERIES[this.settings.lang] || MYSTERIES.ko)) || {};
+        const mInfo = (saved && saved.mysteryKey && mysteries[saved.mysteryKey]) || mysteries.joyful || { name: "환희의 신비" };
+        mysteryLabel = mInfo.name || "환희의 신비";
+      }
+      const stepLabel = saved ? `${saved.section || ""} · ${saved.beadLabel || ""}`.replace(/^\s*·\s*|\s*·\s*$/g, "") : "";
+      const summaryEl = this.dom.driveConfirmSavedSummary || document.getElementById("driveConfirmSavedSummary");
+      if (summaryEl) {
+        summaryEl.textContent = stepLabel ? `${mysteryLabel} (${stepLabel})` : mysteryLabel;
+      }
+      const modalEl = this.dom.driveStartConfirmModal || document.getElementById("driveStartConfirmModal");
+      if (modalEl) {
+        this.openModal(modalEl);
+      } else {
+        this.continuePrayer("drive");
+      }
+    } catch (err) {
+      console.error("showDriveStartConfirmModal error:", err);
+      this.continuePrayer("drive");
+    }
+  }
+
   // 기도 시작 준비 모달 열기 (실물 묵주 선택 & 기도 지향 담기)
   openPrayerPrepModal() {
     try {
@@ -4824,13 +4997,13 @@ class RosaryApp {
       const btnDrive = this.dom.btnPrepModeDrive || document.getElementById("btnPrepModeDrive");
       const inputIntention = this.dom.inputPrepIntention || document.getElementById("inputPrepIntention");
 
-      // 현재 앱 설정에 맞게 선택 상태 초기화
-      const curMode = this.settings.prayerMode || "physical";
+      // 현재 앱 설정에 맞게 선택 상태 초기화 (일반 기도 모달은 실물/터치 2지선다)
+      const rawMode = this.settings.prayerMode || "physical";
+      const curMode = rawMode === "drive" ? "digital" : rawMode;
       this.prepSelectedMode = curMode;
 
       if (btnPhysical) btnPhysical.classList.toggle("active", curMode === "physical");
       if (btnDigital) btnDigital.classList.toggle("active", curMode === "digital");
-      if (btnDrive) btnDrive.classList.toggle("active", curMode === "drive");
 
       // 기도 지향 초기화 또는 이전 지향 유지
       if (inputIntention) {
@@ -4901,13 +5074,13 @@ class RosaryApp {
         modeBox.style.display = isDm ? "none" : "block";
       }
 
-      // 현재 선택된 기도 모드 (저장되어 있던 모드 우선 보존, 없으면 현재 앱 설정)
-      const curMode = (saved && saved.prayerMode) || this.settings.prayerMode || "physical";
+      // 현재 선택된 기도 모드 (일반 이어하기 모달은 실물/터치 2지선다)
+      const rawMode = (saved && saved.prayerMode) || this.settings.prayerMode || "physical";
+      const curMode = rawMode === "drive" ? "digital" : rawMode;
       this.resumeSelectedMode = curMode;
 
       if (btnPhysical) btnPhysical.classList.toggle("active", curMode === "physical");
       if (btnDigital) btnDigital.classList.toggle("active", curMode === "digital");
-      if (btnDrive) btnDrive.classList.toggle("active", curMode === "drive");
 
       const modalEl = this.dom.resumeConfirmModal || document.getElementById("resumeConfirmModal");
       if (modalEl) {
@@ -7585,6 +7758,28 @@ showCrucifixKissOverlay(onComplete) {
     }
     if (this.dom.btnResumeConfirmCancel) {
       this.dom.btnResumeConfirmCancel.onclick = () => {
+        closeModalsFromUserAction();
+      };
+    }
+
+    // 0-5-3) 🚗 드라이브 모드 전용 초거대 시작 모달 버튼 이벤트
+    if (this.dom.btnDriveResumeNow) {
+      this.dom.btnDriveResumeNow.onclick = () => {
+        this.primeDriveAudioAndTts();
+        this.closeModals();
+        this.continuePrayer("drive");
+      };
+    }
+    if (this.dom.btnDriveRestartNow) {
+      this.dom.btnDriveRestartNow.onclick = () => {
+        this.primeDriveAudioAndTts();
+        this.closeModals();
+        this.setPrayerMode("drive");
+        this.startPrayer(true);
+      };
+    }
+    if (this.dom.btnDriveConfirmCancel) {
+      this.dom.btnDriveConfirmCancel.onclick = () => {
         closeModalsFromUserAction();
       };
     }
@@ -11052,6 +11247,22 @@ function forceShowModalDirect(el) {
     s.style.setProperty("opacity", "1", "important");
     s.style.setProperty("visibility", "visible", "important");
     s.style.setProperty("transform", "translateY(0)", "important");
+  }
+}
+
+function triggerStartDriveModeSafely(e) {
+  try {
+    var now = Date.now();
+    if (window.__lastDriveStartTriggerTs && (now - window.__lastDriveStartTriggerTs) < 400) {
+      return;
+    }
+    window.__lastDriveStartTriggerTs = now;
+    if (window.rosaryApp && typeof window.rosaryApp.handleStartDriveModeRequest === "function") {
+      window.rosaryApp.handleStartDriveModeRequest();
+      return;
+    }
+  } catch (err) {
+    console.error("triggerStartDriveModeSafely error:", err);
   }
 }
 
