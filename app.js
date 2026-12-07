@@ -366,6 +366,10 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             examRecentSubjects = [];
             examRecentQuestionIds = [];
             examSessionSolvedCount = 0;
+            commonRecentCategories = [];
+            commonRecentIndices = [];
+            commonAdaptiveReason = '';
+            hasPickedInitialCommonQuiz = false;
             loadStats();
 
             const overlay = document.getElementById('name-modal-overlay');
@@ -1349,18 +1353,20 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         /**
-         * 🤖 전 과목 실시간 학습 현황·정오답·진도 기반 AI 자동 밸런싱 지표 계산
+         * 🤖 전 과목 실시간 학습 현황·정오답·진도·최근 이력·시험 일정 기반 AI 자동 밸런싱 지표 계산 (완전 결정적 · 무작위 제거)
          */
-        function getExamAdaptiveMetrics() {
+        function getExamAdaptiveMetrics(targetUserOverride = null) {
             const pool = (typeof EXAM_QUIZ_POOL !== 'undefined' && Array.isArray(EXAM_QUIZ_POOL)) ? EXAM_QUIZ_POOL : [];
+            const activeUser = targetUserOverride || userNickname || '아람';
             const records = (typeof UniversalReviewManager !== 'undefined')
-                ? UniversalReviewManager.loadRecords(userNickname || '아람')
+                ? UniversalReviewManager.loadRecords(activeUser)
                 : {};
 
             const subjectMap = {};
             const unitMap = {};
+            const attemptEvents = [];
 
-            pool.forEach(q => {
+            pool.forEach((q, poolIdx) => {
                 if (!subjectMap[q.subject]) {
                     subjectMap[q.subject] = {
                         subject: q.subject,
@@ -1371,6 +1377,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                         conqueredCount: 0,
                         correctAttempts: 0,
                         wrongAttempts: 0,
+                        recentWrongCount: 0,
+                        lastAttemptMs: 0,
                         unseenList: [],
                         needsReviewList: [],
                         masteredList: []
@@ -1388,7 +1396,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                         attempted: 0,
                         correctAttempts: 0,
                         wrongAttempts: 0,
-                        needReviewCount: 0
+                        needReviewCount: 0,
+                        lastAttemptMs: 0
                     };
                 }
                 const um = unitMap[uKey];
@@ -1399,7 +1408,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
 
                 if (!rec || totalTries === 0) {
                     sm.unseenCount++;
-                    sm.unseenList.push(q);
+                    sm.unseenList.push({ quiz: q, poolIdx });
                 } else {
                     sm.attempted++;
                     um.attempted++;
@@ -1408,27 +1417,58 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     um.correctAttempts += (rec.correctCount || 0);
                     um.wrongAttempts += (rec.wrongCount || 0);
 
+                    const lastMs = rec.lastAttemptAt ? new Date(rec.lastAttemptAt).getTime() : 0;
+                    if (lastMs > sm.lastAttemptMs) sm.lastAttemptMs = lastMs;
+                    if (lastMs > um.lastAttemptMs) um.lastAttemptMs = lastMs;
+                    if (lastMs > 0) {
+                        attemptEvents.push({ subject: q.subject, id: q.id, lastMs, isCorrect: !!rec.isCorrect });
+                    }
+
+                    if (!rec.isCorrect) sm.recentWrongCount++;
+
                     const needsReview = (rec.wrongCount || 0) > 0 && (!rec.isCorrect || (rec.streak || 0) < 2);
                     if (needsReview) {
                         sm.needReviewCount++;
                         um.needReviewCount++;
-                        sm.needsReviewList.push({ quiz: q, rec });
+                        sm.needsReviewList.push({ quiz: q, rec, poolIdx });
                     } else {
                         if (rec.isCorrect) sm.conqueredCount++;
-                        sm.masteredList.push({ quiz: q, rec });
+                        sm.masteredList.push({ quiz: q, rec, poolIdx });
                     }
                 }
             });
+
+            // 세션 새로고침 시에도 최근 출제 과목·문항 이력을 과거 기록에서 자동 복원
+            attemptEvents.sort((a, b) => a.lastMs - b.lastMs);
+            let effectiveRecentSubjects = [...examRecentSubjects];
+            let effectiveRecentQuestionIds = [...examRecentQuestionIds];
+            if (!targetUserOverride && effectiveRecentSubjects.length < 8 && attemptEvents.length > 0) {
+                const seededSubjs = attemptEvents.slice(-8).map(e => e.subject);
+                effectiveRecentSubjects = [...seededSubjs, ...effectiveRecentSubjects].slice(-12);
+                const seededIds = attemptEvents.slice(-12).map(e => e.id);
+                effectiveRecentQuestionIds = Array.from(new Set([...seededIds, ...effectiveRecentQuestionIds])).slice(-18);
+            } else if (targetUserOverride) {
+                effectiveRecentSubjects = attemptEvents.slice(-8).map(e => e.subject);
+                effectiveRecentQuestionIds = attemptEvents.slice(-12).map(e => e.id);
+            }
 
             const subjects = Object.values(subjectMap);
             const avgProgress = subjects.length > 0
                 ? subjects.reduce((sum, s) => sum + (s.total > 0 ? s.attempted / s.total : 0), 0) / subjects.length
                 : 0;
+            const avgAttempted = subjects.length > 0
+                ? subjects.reduce((sum, s) => sum + s.attempted, 0) / subjects.length
+                : 0;
 
-            const recentWindow = examRecentSubjects.slice(-8);
-            const lastSubject = examRecentSubjects.length > 0 ? examRecentSubjects[examRecentSubjects.length - 1] : null;
-            const prev2Subject = examRecentSubjects.length > 1 ? examRecentSubjects[examRecentSubjects.length - 2] : null;
+            const recentWindow = effectiveRecentSubjects.slice(-8);
+            const lastSubject = recentWindow.length > 0 ? recentWindow[recentWindow.length - 1] : null;
+            const prev2Subject = recentWindow.length > 1 ? recentWindow[recentWindow.length - 2] : null;
+            const prev3Subject = recentWindow.length > 2 ? recentWindow[recentWindow.length - 3] : null;
             const imminentBoost = getExamImminentBoostInfo();
+            const nowMs = Date.now();
+
+            // 시험 날짜 순서 선행 가중치 (1일차 국어·과학 > 2일차 역사·영어 > 3일차 수학·한문)
+            const examDayEarlyNudge = { '국어': 6, '과학': 6, '역사': 3, '영어': 3, '수학': 0, '한문': 0 };
 
             subjects.forEach(s => {
                 const tries = s.correctAttempts + s.wrongAttempts;
@@ -1437,30 +1477,38 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 s.accuracy = tries > 0 ? Math.round((s.correctAttempts / tries) * 100) : null;
                 s.recentCount = recentWindow.filter(x => x === s.subject).length;
 
-                // 1) 진도 균형 점수: 아직 덜 푼 과목 & 평균 진도보다 뒤처진 과목에 큰 가중치
+                // 1) 과목 균형(진도율 + 절대 풀이수 편차) 점수
                 const progressGap = Math.max(0, avgProgress - s.progressRate);
-                const progressScore = (1 - s.progressRate) * 45 + progressGap * 48;
+                const countGap = Math.max(0, avgAttempted - s.attempted);
+                const progressScore = (1 - s.progressRate) * 42 + progressGap * 52 + Math.min(20, countGap * 2.5);
 
-                // 2) 약점(정답률) 보강 점수: 정답률이 낮을수록 높은 가중치 (미풀이 과목도 기본 점수 부여)
+                // 2) 약점(정답률 저하 + 미해결 오답 + 최근 실수) 보강 점수
                 const accuracyScore = (s.accuracy !== null)
-                    ? ((100 - s.accuracy) / 100) * 50
-                    : 24;
+                    ? ((100 - s.accuracy) / 100) * 56
+                    : 26;
+                const wrongRatioScore = (s.needReviewCount / Math.max(1, s.total)) * 42 + Math.min(18, s.recentWrongCount * 5);
 
-                // 3) 미해결 오답 비율 점수
-                const wrongRatioScore = (s.needReviewCount / Math.max(1, s.total)) * 38;
-
-                // 3-b) 시험 직전(12/13~16) 내일 시험 과목 자동 집중 부스트 & 완료 과목 비중 축소
+                // 3) 시험 일정 가중치 (직전 집중 부스트 + 평시 시험일 순 미세 선행)
                 const isImminent = imminentBoost.active && imminentBoost.boostSubjects.includes(s.subject);
                 const isDoneExam = imminentBoost.active && imminentBoost.doneSubjects.includes(s.subject);
-                const scheduleBoost = isImminent ? 38 : (isDoneExam ? -55 : 0);
+                const scheduleBoost = isImminent
+                    ? 42
+                    : (isDoneExam ? -60 : (examDayEarlyNudge[s.subject] || 0));
 
-                s.baseNeedScore = Math.max(1, progressScore + accuracyScore + wrongRatioScore + scheduleBoost);
+                // 4) 망각 방지 경과 보너스 (24시간 이상 손 안 댄 과목 자동 부상)
+                const hoursSinceLast = s.lastAttemptMs > 0 ? (nowMs - s.lastAttemptMs) / (1000 * 60 * 60) : 0;
+                const staleBonus = (!isDoneExam && s.attempted > 0 && hoursSinceLast >= 24)
+                    ? Math.min(18, Math.floor(hoursSinceLast / 12) * 4)
+                    : 0;
 
-                // 4) 연속 출제 및 단기 쏠림 방지 페널티 + 오래 안 나온 과목 감각 유지 보너스
-                let recencyPenalty = s.recentCount * 14;
-                if (lastSubject === s.subject) recencyPenalty += 58;
-                else if (prev2Subject === s.subject) recencyPenalty += 18;
-                const neglectBonus = (!isDoneExam && recentWindow.length >= 6 && s.recentCount === 0) ? 18 : 0;
+                s.baseNeedScore = Math.max(4, Math.round(progressScore + accuracyScore + wrongRatioScore + scheduleBoost + staleBonus));
+
+                // 5) 연속 출제 차단 및 단기 쏠림 방지 페널티 + 오래 안 나온 과목 감각 유지 보너스
+                let recencyPenalty = s.recentCount * 16;
+                if (lastSubject === s.subject) recencyPenalty += 75;
+                else if (prev2Subject === s.subject) recencyPenalty += 26;
+                else if (prev3Subject === s.subject) recencyPenalty += 10;
+                const neglectBonus = (!isDoneExam && recentWindow.length >= 5 && s.recentCount === 0) ? 24 : 0;
 
                 s.selectionScore = s.baseNeedScore - recencyPenalty + neglectBonus;
 
@@ -1471,22 +1519,28 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 } else if (isDoneExam) {
                     s.focusTag = '시험 완료';
                     s.focusLevel = 'good';
-                } else if (s.needReviewCount >= 2 && s.accuracy !== null && s.accuracy < 70) {
+                } else if ((s.needReviewCount >= 2 && s.accuracy !== null && s.accuracy < 72) || s.recentWrongCount >= 2) {
                     s.focusTag = '약점 집중';
                     s.focusLevel = 'weak';
-                } else if (progressGap >= 0.12 || (s.attempted === 0 && avgProgress > 0.05)) {
+                } else if (progressGap >= 0.10 || (s.attempted === 0 && avgProgress > 0.03) || countGap >= 4) {
                     s.focusTag = '진도 보충';
                     s.focusLevel = 'behind';
-                } else if (s.accuracy !== null && s.accuracy < 75) {
+                } else if (s.accuracy !== null && s.accuracy < 78) {
                     s.focusTag = '정답률 보강';
                     s.focusLevel = 'weak';
-                } else if (s.accuracy !== null && s.accuracy >= 85 && s.progressRate >= avgProgress) {
+                } else if (s.accuracy !== null && s.accuracy >= 88 && s.progressRate >= avgProgress) {
                     s.focusTag = '안정';
                     s.focusLevel = 'good';
                 } else {
                     s.focusTag = '균형 학습';
                     s.focusLevel = 'normal';
                 }
+            });
+
+            // 과목별 실시간 AI 출제 비중(%) 정규화 계산
+            const totalBaseNeed = subjects.reduce((sum, s) => sum + Math.max(1, s.baseNeedScore), 0);
+            subjects.forEach(s => {
+                s.weightPct = totalBaseNeed > 0 ? Math.max(5, Math.round((Math.max(1, s.baseNeedScore) / totalBaseNeed) * 100)) : Math.round(100 / Math.max(1, subjects.length));
             });
 
             // 가장 보강이 필요한 대표 과목(baseNeedScore 기준)
@@ -1498,8 +1552,10 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 subjectMap,
                 unitMap,
                 avgProgress,
+                avgAttempted,
                 focusSubject,
-                imminentBoost
+                imminentBoost,
+                effectiveRecentQuestionIds
             };
         }
 
@@ -1508,30 +1564,33 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             if (!um) return 0;
             const tries = um.correctAttempts + um.wrongAttempts;
             const progress = um.total > 0 ? um.attempted / um.total : 0;
-            const accPenalty = tries > 0 ? ((1 - um.correctAttempts / tries) * 40) : 15;
-            const wrongBoost = um.needReviewCount * 12;
-            const unseenBoost = (1 - progress) * 25;
-            return accPenalty + wrongBoost + unseenBoost;
+            const accPenalty = tries > 0 ? ((1 - um.correctAttempts / tries) * 48) : 20;
+            const wrongBoost = um.needReviewCount * 16;
+            const unseenBoost = (1 - progress) * 32;
+            const untouchedBonus = um.attempted === 0 ? 14 : 0;
+            return accPenalty + wrongBoost + unseenBoost + untouchedBonus;
         }
 
         function pickQuizWithinSubject(subjMetric, unitMap, excludeSet) {
             const filterNotRecent = (arr, getQuiz) => arr.filter(x => !excludeSet.has(getQuiz(x).id));
 
             const availNeeds = filterNotRecent(subjMetric.needsReviewList, x => x.quiz);
-            const availUnseen = filterNotRecent(subjMetric.unseenList, q => q);
+            const availUnseen = filterNotRecent(subjMetric.unseenList, x => x.quiz);
             const availMastered = filterNotRecent(subjMetric.masteredList, x => x.quiz);
 
             const needsPool = availNeeds.length > 0 ? availNeeds : subjMetric.needsReviewList;
             const unseenPool = availUnseen.length > 0 ? availUnseen : subjMetric.unseenList;
             const masteredPool = availMastered.length > 0 ? availMastered : subjMetric.masteredList;
 
-            // 오답 복습 출제 여부 결정: 미해결 오답(마지막 시도 오답)이 있으면 약 45~60% 비중으로 새 문제와 번갈아 섞어 출제
+            // 완전 결정적 오답 복습 리듬 (무작위 Math.random 제거):
+            // - 안 푼 문제가 없거나, 긴급 오답 2개 이상이면 2문제마다 1회, 1개 이상이면 3문제마다 1회 자동 편성
             const urgentWrongs = needsPool.filter(x => !x.rec.isCorrect);
+            const step = examSessionSolvedCount || 0;
             const shouldPickReview = needsPool.length > 0 && (
                 unseenPool.length === 0 ||
-                (urgentWrongs.length >= 2 && Math.random() < 0.6) ||
-                (urgentWrongs.length >= 1 && Math.random() < 0.42) ||
-                (needsPool.length >= 3 && Math.random() < 0.35)
+                (urgentWrongs.length >= 2 && step % 2 === 1) ||
+                (urgentWrongs.length >= 1 && step % 3 === 2) ||
+                (needsPool.length >= 3 && step % 3 === 1)
             );
 
             if (shouldPickReview) {
@@ -1542,29 +1601,38 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     if ((b.rec.wrongCount || 0) !== (a.rec.wrongCount || 0)) {
                         return (b.rec.wrongCount || 0) - (a.rec.wrongCount || 0);
                     }
-                    return new Date(a.rec.lastAttemptAt || 0) - new Date(b.rec.lastAttemptAt || 0);
+                    const timeDiff = new Date(a.rec.lastAttemptAt || 0) - new Date(b.rec.lastAttemptAt || 0);
+                    if (timeDiff !== 0) return timeDiff;
+                    return a.poolIdx - b.poolIdx;
                 });
-                const topSlice = ranked.slice(0, Math.min(3, ranked.length));
-                const picked = topSlice[Math.floor(Math.random() * topSlice.length)];
+                const picked = ranked[0];
                 return {
                     quiz: picked.quiz,
                     isShuffleOptions: true,
-                    reason: `${subjMetric.subject} 취약 오답 집중 복습`
+                    reason: `${subjMetric.subject} 취약 오답 집중 복습 (비중 ${subjMetric.weightPct}%)`
                 };
             }
 
             if (unseenPool.length > 0) {
-                // 안 풀어본 문제 중에서도 취약 단원/진도 부족 단원을 우선 선택
+                // 안 풀어본 문제 중 취약 단원 · 덜 푼 단원 1순위 결정적 선택 (동점 시 교과서 순서 유지)
                 const rankedUnseen = [...unseenPool]
-                    .map(q => ({ q, score: scoreExamUnitNeed(unitMap, q.subject, q.unit) + Math.random() * 10 }))
-                    .sort((a, b) => b.score - a.score);
-                const topSlice = rankedUnseen.slice(0, Math.min(4, rankedUnseen.length));
-                const picked = topSlice[Math.floor(Math.random() * topSlice.length)].q;
-                const reasonLabel = subjMetric.focusTag === '진도 보충'
-                    ? `${subjMetric.subject} 진도 균형 맞추기`
-                    : (subjMetric.focusTag === '약점 집중' || subjMetric.focusTag === '정답률 보강'
-                        ? `${subjMetric.subject} 약점 과목 보강`
-                        : `${subjMetric.subject} 새 문제 도전`);
+                    .map(entry => ({
+                        quiz: entry.quiz,
+                        poolIdx: entry.poolIdx,
+                        score: scoreExamUnitNeed(unitMap, entry.quiz.subject, entry.quiz.unit)
+                    }))
+                    .sort((a, b) => {
+                        if (Math.abs(b.score - a.score) > 0.01) return b.score - a.score;
+                        return a.poolIdx - b.poolIdx;
+                    });
+                const picked = rankedUnseen[0].quiz;
+                const reasonLabel = subjMetric.focusTag === '내일 시험 집중'
+                    ? `${subjMetric.subject} 시험 직전 집중 (비중 ${subjMetric.weightPct}%)`
+                    : (subjMetric.focusTag === '진도 보충'
+                        ? `${subjMetric.subject} 진도 균형 맞추기 (비중 ${subjMetric.weightPct}%)`
+                        : (subjMetric.focusTag === '약점 집중' || subjMetric.focusTag === '정답률 보강'
+                            ? `${subjMetric.subject} 취약 단원 보강 (비중 ${subjMetric.weightPct}%)`
+                            : `${subjMetric.subject} 균형 학습 · 새 문제 (비중 ${subjMetric.weightPct}%)`));
                 return {
                     quiz: picked,
                     isShuffleOptions: false,
@@ -1573,19 +1641,20 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             }
 
             if (masteredPool.length > 0) {
-                // 이미 정복한 문제만 남았으면 가장 오래 전에 푼 문제 우선 (망각 방지)
+                // 이미 정복한 문제만 남았으면 연속 정답이 적고 가장 오래 전에 푼 문제 우선 (망각 방지)
                 const rankedMastered = [...masteredPool].sort((a, b) => {
                     if ((a.rec.streak || 0) !== (b.rec.streak || 0)) {
                         return (a.rec.streak || 0) - (b.rec.streak || 0);
                     }
-                    return new Date(a.rec.lastAttemptAt || 0) - new Date(b.rec.lastAttemptAt || 0);
+                    const timeDiff = new Date(a.rec.lastAttemptAt || 0) - new Date(b.rec.lastAttemptAt || 0);
+                    if (timeDiff !== 0) return timeDiff;
+                    return a.poolIdx - b.poolIdx;
                 });
-                const topSlice = rankedMastered.slice(0, Math.min(4, rankedMastered.length));
-                const picked = topSlice[Math.floor(Math.random() * topSlice.length)];
+                const picked = rankedMastered[0];
                 return {
                     quiz: picked.quiz,
                     isShuffleOptions: true,
-                    reason: `${subjMetric.subject} 기억 유지 복습`
+                    reason: `${subjMetric.subject} 망각 방지 복습 (비중 ${subjMetric.weightPct}%)`
                 };
             }
 
@@ -1593,21 +1662,27 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
         /**
-         * 🤖 실시간 정오답·진도·최근 이력을 반영해 최적의 다음 1문제 동적 선정
+         * 🤖 실시간 정오답·진도·최근 이력을 반영해 최적의 다음 1문제 결정적 동적 선정
          */
         function pickNextAdaptiveExamQuiz() {
             const metrics = getExamAdaptiveMetrics();
             if (!metrics.subjects.length) return null;
 
-            const excludeSet = new Set(examRecentQuestionIds.slice(-12));
+            const excludeSet = new Set((metrics.effectiveRecentQuestionIds || examRecentQuestionIds).slice(-12));
 
-            // 선택 점수 + 소량 지터로 과목 우선순위 정렬
-            const rankedSubjects = [...metrics.subjects]
-                .map(s => ({ s, score: s.selectionScore + Math.random() * 7 }))
-                .sort((a, b) => b.score - a.score);
+            // 완전 결정적 우선순위 정렬 (동점 시 미풀이 많은 과목 → 정답률 낮은 과목 우선)
+            const rankedSubjects = [...metrics.subjects].sort((a, b) => {
+                if (Math.abs(b.selectionScore - a.selectionScore) > 0.01) {
+                    return b.selectionScore - a.selectionScore;
+                }
+                if (b.unseenCount !== a.unseenCount) return b.unseenCount - a.unseenCount;
+                const aAcc = a.accuracy !== null ? a.accuracy : 50;
+                const bAcc = b.accuracy !== null ? b.accuracy : 50;
+                return aAcc - bAcc;
+            });
 
             for (let i = 0; i < rankedSubjects.length; i++) {
-                const picked = pickQuizWithinSubject(rankedSubjects[i].s, metrics.unitMap, excludeSet);
+                const picked = pickQuizWithinSubject(rankedSubjects[i], metrics.unitMap, excludeSet);
                 if (picked && picked.quiz) {
                     return {
                         ...picked,
@@ -1714,15 +1789,29 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     }
                 }
 
-                // 2) 안 풀어본 새 문제 우선 채우기 (취약 단원 우선)
-                const rankedUnseen = [...sm.unseenList]
-                    .map(q => ({ q, score: scoreExamUnitNeed(metrics.unitMap, q.subject, q.unit) + Math.random() * 8 }))
-                    .sort((a, b) => b.score - a.score);
-                for (let i = 0; i < rankedUnseen.length && pickedForSubj.length < item.count; i++) {
-                    const q = rankedUnseen[i].q;
-                    if (!usedIds.has(q.id)) {
-                        usedIds.add(q.id);
-                        pickedForSubj.push(q);
+                // 2) 안 풀어본 새 문제 우선 채우기 (단원 균형 라운드로빈 + 취약 단원 우선, 무작위 제거)
+                const unseenByUnit = {};
+                sm.unseenList.forEach(entry => {
+                    const q = entry.quiz;
+                    if (!unseenByUnit[q.unit]) unseenByUnit[q.unit] = [];
+                    unseenByUnit[q.unit].push(entry);
+                });
+                const unitOrder = Object.keys(unseenByUnit).sort((ua, ub) => {
+                    return scoreExamUnitNeed(metrics.unitMap, sm.subject, ub) - scoreExamUnitNeed(metrics.unitMap, sm.subject, ua);
+                });
+                let unitRoundMore = true;
+                while (unitRoundMore && pickedForSubj.length < item.count) {
+                    unitRoundMore = false;
+                    for (let ui = 0; ui < unitOrder.length && pickedForSubj.length < item.count; ui++) {
+                        const bucket = unseenByUnit[unitOrder[ui]];
+                        if (bucket && bucket.length > 0) {
+                            const entry = bucket.shift();
+                            unitRoundMore = true;
+                            if (!usedIds.has(entry.quiz.id)) {
+                                usedIds.add(entry.quiz.id);
+                                pickedForSubj.push(entry.quiz);
+                            }
+                        }
                     }
                 }
 
@@ -2797,7 +2886,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     else if (s.focusLevel === 'weak' || s.focusLevel === 'behind') cls += ' focus';
                     else if (s.focusLevel === 'good') cls += ' good';
                     const accTxt = s.accuracy !== null ? `${s.accuracy}%` : '미풀이';
-                    return `<span class="${cls}"><strong>${escapeHtml(s.subject)}</strong> ${s.attempted}/${s.total}<small> · ${accTxt}</small></span>`;
+                    return `<span class="${cls}"><strong>${escapeHtml(s.subject)}</strong> ${s.weightPct}%<small> · ${s.attempted}/${s.total} (${accTxt})</small></span>`;
                 }).join('');
 
                 const reasonLine = display.isRetry
@@ -3143,6 +3232,10 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         // 🧠 중학생 맞춤 상식 퀴즈 & 50원 저금통 뷰 로직
         // ===================================================
         function renderCommonKnowledgeQuiz(container) {
+            if (!hasPickedInitialCommonQuiz && typeof COMMON_QUIZ_POOL !== 'undefined' && COMMON_QUIZ_POOL.length > 0) {
+                hasPickedInitialCommonQuiz = true;
+                currentQuizIndex = pickNextAdaptiveCommonQuizIndex();
+            }
             const quiz = COMMON_QUIZ_POOL[currentQuizIndex % COMMON_QUIZ_POOL.length];
             const currentWon = quizBankState.currentPoints || 0;
             const progressCount = Math.floor(currentWon / 50);
@@ -3228,7 +3321,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 <div class="quiz-card">
                     <div class="quiz-card-top">
                         <span class="quiz-cat-tag">${escapeHtml(quiz.category)}</span>
-                        <span class="quiz-num-tag">Q. 문제 ${ (currentQuizIndex % COMMON_QUIZ_POOL.length) + 1 }</span>
+                        <span class="quiz-num-tag">${commonAdaptiveReason ? `🤖 ${escapeHtml(commonAdaptiveReason)}` : `Q. 문제 ${ (currentQuizIndex % COMMON_QUIZ_POOL.length) + 1 }`}</span>
                     </div>
                     <div class="quiz-question-text">
                         ${escapeHtml(quiz.question)}
@@ -3334,8 +3427,137 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
         }
 
 
+        let commonRecentCategories = [];
+        let commonRecentIndices = [];
+        let commonAdaptiveReason = '';
+        let hasPickedInitialCommonQuiz = false;
+
+        function pickNextAdaptiveCommonQuizIndex() {
+            const pool = (typeof COMMON_QUIZ_POOL !== 'undefined' && Array.isArray(COMMON_QUIZ_POOL)) ? COMMON_QUIZ_POOL : [];
+            if (pool.length === 0) return 0;
+
+            const records = (typeof UniversalReviewManager !== 'undefined')
+                ? UniversalReviewManager.loadRecords(userNickname || '아람')
+                : {};
+
+            const catMap = {};
+            const events = [];
+
+            pool.forEach((q, idx) => {
+                const cat = q.category || '일반상식';
+                if (!catMap[cat]) {
+                    catMap[cat] = {
+                        cat,
+                        total: 0,
+                        attempted: 0,
+                        correctAttempts: 0,
+                        wrongAttempts: 0,
+                        needReviewCount: 0,
+                        unseenList: [],
+                        needsReviewList: [],
+                        masteredList: []
+                    };
+                }
+                const cm = catMap[cat];
+                cm.total++;
+
+                const qId = q.id || `COMMON_${idx}`;
+                const rec = records[qId];
+                const tries = rec ? ((rec.correctCount || 0) + (rec.wrongCount || 0)) : 0;
+
+                if (!rec || tries === 0) {
+                    cm.unseenList.push({ q, idx });
+                } else {
+                    cm.attempted++;
+                    cm.correctAttempts += (rec.correctCount || 0);
+                    cm.wrongAttempts += (rec.wrongCount || 0);
+                    const lastMs = rec.lastAttemptAt ? new Date(rec.lastAttemptAt).getTime() : 0;
+                    if (lastMs > 0) events.push({ cat, idx, lastMs });
+
+                    const needsReview = (rec.wrongCount || 0) > 0 && (!rec.isCorrect || (rec.streak || 0) < 2);
+                    if (needsReview) {
+                        cm.needReviewCount++;
+                        cm.needsReviewList.push({ q, idx, rec });
+                    } else {
+                        cm.masteredList.push({ q, idx, rec });
+                    }
+                }
+            });
+
+            events.sort((a, b) => a.lastMs - b.lastMs);
+            if (commonRecentCategories.length < 6 && events.length > 0) {
+                commonRecentCategories = [...events.slice(-6).map(e => e.cat), ...commonRecentCategories].slice(-10);
+                commonRecentIndices = Array.from(new Set([...events.slice(-10).map(e => e.idx), ...commonRecentIndices])).slice(-14);
+            }
+
+            const cats = Object.values(catMap);
+            const avgProg = cats.length > 0
+                ? cats.reduce((sum, c) => sum + (c.total > 0 ? c.attempted / c.total : 0), 0) / cats.length
+                : 0;
+            const recentCats = commonRecentCategories.slice(-6);
+            const lastCat = recentCats.length > 0 ? recentCats[recentCats.length - 1] : null;
+            const prev2Cat = recentCats.length > 1 ? recentCats[recentCats.length - 2] : null;
+            const excludeIdx = new Set(commonRecentIndices.slice(-10));
+
+            cats.forEach(c => {
+                const tries = c.correctAttempts + c.wrongAttempts;
+                const prog = c.total > 0 ? c.attempted / c.total : 0;
+                const acc = tries > 0 ? (c.correctAttempts / tries) : null;
+                const progGap = Math.max(0, avgProg - prog);
+                const recentCnt = recentCats.filter(x => x === c.cat).length;
+
+                const need = (1 - prog) * 40 + progGap * 45 + (acc !== null ? (1 - acc) * 50 : 22) + (c.needReviewCount / Math.max(1, c.total)) * 35;
+                let penalty = recentCnt * 18;
+                if (lastCat === c.cat) penalty += 65;
+                else if (prev2Cat === c.cat) penalty += 22;
+
+                c.score = need - penalty;
+                c.accPct = acc !== null ? Math.round(acc * 100) : null;
+            });
+
+            cats.sort((a, b) => b.score - a.score);
+
+            for (let i = 0; i < cats.length; i++) {
+                const c = cats[i];
+                const availWrongs = c.needsReviewList.filter(x => !excludeIdx.has(x.idx));
+                const availUnseen = c.unseenList.filter(x => !excludeIdx.has(x.idx));
+                const availMastered = c.masteredList.filter(x => !excludeIdx.has(x.idx));
+
+                const wrongs = availWrongs.length > 0 ? availWrongs : c.needsReviewList;
+                const unseens = availUnseen.length > 0 ? availUnseen : c.unseenList;
+                const mastereds = availMastered.length > 0 ? availMastered : c.masteredList;
+
+                if (wrongs.length > 0 && (unseens.length === 0 || commonRecentIndices.length % 3 === 2)) {
+                    wrongs.sort((a, b) => (b.rec.wrongCount || 0) - (a.rec.wrongCount || 0));
+                    const picked = wrongs[0];
+                    commonRecentCategories.push(c.cat);
+                    commonRecentIndices.push(picked.idx);
+                    commonAdaptiveReason = `[${c.cat}] 취약 오답 집중 복습`;
+                    return picked.idx;
+                }
+                if (unseens.length > 0) {
+                    const picked = unseens[0];
+                    commonRecentCategories.push(c.cat);
+                    commonRecentIndices.push(picked.idx);
+                    commonAdaptiveReason = c.accPct !== null && c.accPct < 75
+                        ? `[${c.cat}] 약점 영역 보강 (정답률 ${c.accPct}%)`
+                        : `[${c.cat}] 영역 균형 새 문제`;
+                    return picked.idx;
+                }
+                if (mastereds.length > 0) {
+                    mastereds.sort((a, b) => new Date(a.rec.lastAttemptAt || 0) - new Date(b.rec.lastAttemptAt || 0));
+                    const picked = mastereds[0];
+                    commonRecentCategories.push(c.cat);
+                    commonRecentIndices.push(picked.idx);
+                    commonAdaptiveReason = `[${c.cat}] 망각 방지 복습`;
+                    return picked.idx;
+                }
+            }
+            return (currentQuizIndex + 1) % pool.length;
+        }
+
         function nextCommonQuiz() {
-            currentQuizIndex = (currentQuizIndex + 1) % COMMON_QUIZ_POOL.length;
+            currentQuizIndex = pickNextAdaptiveCommonQuizIndex();
             selectedQuizOption = null;
             isQuizAnswerSubmitted = false;
             renderCard();
@@ -5650,7 +5872,58 @@ async function insertStudyLog(subject, content, detail) {
 
             const examSubjKeys = Object.keys(examSubjectStats);
             let examSummaryHtml = '';
-            if (examSubjKeys.length > 0) {
+            if (userNickname === '아빠' && typeof EXAM_QUIZ_POOL !== 'undefined' && Array.isArray(EXAM_QUIZ_POOL) && EXAM_QUIZ_POOL.length > 0) {
+                const poolBySubj = {};
+                EXAM_QUIZ_POOL.forEach(q => {
+                    poolBySubj[q.subject] = (poolBySubj[q.subject] || 0) + 1;
+                });
+                const allSubjs = Object.keys(poolBySubj);
+                const solvedIdsBySubj = {};
+                const wrongActiveBySubj = {};
+                const latestByQ = {};
+                [...parsedLogs].reverse().forEach(item => {
+                    if (item.subject !== 'EXAM_QUIZ') return;
+                    const p = item.parsed || {};
+                    const subj = p.subject;
+                    const qKey = p.questionId || p.question;
+                    if (!subj || !qKey) return;
+                    if (!solvedIdsBySubj[subj]) solvedIdsBySubj[subj] = new Set();
+                    solvedIdsBySubj[subj].add(qKey);
+                    latestByQ[`${subj}|||${qKey}`] = !!p.isCorrect;
+                });
+                Object.keys(latestByQ).forEach(k => {
+                    if (!latestByQ[k]) {
+                        const subj = k.split('|||')[0];
+                        wrongActiveBySubj[subj] = (wrongActiveBySubj[subj] || 0) + 1;
+                    }
+                });
+                const avgProg = allSubjs.reduce((sum, s) => sum + ((solvedIdsBySubj[s]?.size || 0) / Math.max(1, poolBySubj[s])), 0) / Math.max(1, allSubjs.length);
+                const scored = allSubjs.map(s => {
+                    const total = poolBySubj[s];
+                    const attempted = solvedIdsBySubj[s]?.size || 0;
+                    const st = examSubjectStats[s] || { total: 0, correct: 0 };
+                    const acc = st.total > 0 ? Math.round((st.correct / st.total) * 100) : null;
+                    const activeWrong = wrongActiveBySubj[s] || 0;
+                    const prog = attempted / Math.max(1, total);
+                    const need = Math.max(4, Math.round((1 - prog) * 42 + Math.max(0, avgProg - prog) * 52 + (acc !== null ? ((100 - acc) / 100) * 56 : 26) + (activeWrong / Math.max(1, total)) * 42));
+                    const tag = (acc !== null && acc < 75) || activeWrong >= 2 ? '약점 집중' : (prog + 0.10 < avgProg || (attempted === 0 && avgProg > 0.03) ? '진도 보충' : (acc !== null && acc >= 88 ? '안정' : '균형'));
+                    return { subject: s, total, attempted, acc, activeWrong, need, tag };
+                });
+                const needSum = scored.reduce((sum, x) => sum + x.need, 0) || 1;
+                scored.sort((a, b) => b.need - a.need);
+                const weightChips = scored.map(x => {
+                    const pct = Math.max(5, Math.round((x.need / needSum) * 100));
+                    const cls = x.tag === '약점 집중' ? 'weak' : (x.tag === '안정' ? 'good' : '');
+                    const accTxt = x.acc !== null ? `${x.acc}%` : '미풀이';
+                    return `<span class="quiz-exam-subj-chip ${cls}">🤖 ${escapeHtml(x.subject)} <strong>${pct}%</strong> · ${x.tag} (${x.attempted}/${x.total}, ${accTxt})</span>`;
+                }).join('');
+                examSummaryHtml += `
+                    <div style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:12px; padding:9px 10px; margin-bottom:8px;">
+                        <div style="font-size:11.5px; font-weight:bold; color:#5b21b6; margin-bottom:6px;">🎯 현재 AI 자동 출제 비중 (과목 균형 · 약점 실시간 조정)</div>
+                        <div class="quiz-exam-subject-row" style="margin:0;">${weightChips}</div>
+                    </div>
+                `;
+            } else if (examSubjKeys.length > 0) {
                 const chips = examSubjKeys.map(subj => {
                     const st = examSubjectStats[subj];
                     const rate = Math.round((st.correct / st.total) * 100);
