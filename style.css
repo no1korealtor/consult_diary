@@ -2956,4 +2956,51 @@
 .dad-reward-item-ans{font-size:11.5px;color:#059669;font-weight:600}
 .dad-reward-more-btn{width:100%;margin-top:8px;background:#fff;color:#b45309;border:1px solid #fcd34d;border-radius:10px;padding:7px;font-size:12px;font-weight:700;cursor:pointer;box-shadow:none}
 
-@media(max-width:600px){.main-mode-nav{gap:4px}.main-mode-btn{padding:10px 5px;gap:4px;font-size:11px}.main-mode-btn span{font-size:15px}.exam-quiz-card,.review-quiz-card{padding:20px 14px;border-radius:22px}.exam-question{font-size:18px}.exam-option-btn{font-size:14px;padding:12px 10px}.student-access-grid{grid-template-columns:1fr}.dad-piggy-stat .val{font-size:15px}}
+/* 🔥 D-1 시험 전날 "정말 이것만은 꼭 보고 가자!" 필승 모드 */
+.exam-submode-btn.d1-tab{color:#c2410c}
+.exam-submode-btn.d1-tab.active{background:linear-gradient(135deg,#ea580c,#dc2626);color:#fff;box-shadow:0 3px 10px rgba(234,88,12,.3)}
+.exam-wb-link.d1-print-chip{background:#ffedd5;color:#9a3412;border-color:#fdba74;cursor:pointer;font-family:inherit}
+.d1-day-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}
+.d1-day-btn{background:#fff;border:1.5px solid #e2e8f0;border-radius:13px;padding:8px 6px;cursor:pointer;text-align:center;box-shadow:none;transition:all .15s}
+.d1-day-btn.active{background:linear-gradient(135deg,#fff7ed,#ffedd5);border-color:#ea580c;box-shadow:0 3px 10px rgba(234,88,12,.15)}
+.d1-day-top{font:13.5px 'Jua',sans-serif;color:#1e293b;display:flex;align-items:center;justify-content:center;gap:4px}
+.d1-day-btn.active .d1-day-top{color:#c2410c}
+.d1-day-sub{font-size:11.5px;color:#64748b;font-weight:700;margin-top:2px}
+.d1-day-btn.active .d1-day-sub{color:#9a3412}
+.d1-now-dot{background:#ef4444;color:#fff;font-size:9.5px;padding:1px 5px;border-radius:999px;font-family:'Nunito',sans-serif;font-weight:800}
+.d1-hero-card{background:linear-gradient(135deg,#fff7ed 0%,#fef3c7 100%);border:1.5px solid #fb923c;border-radius:16px;padding:12px;margin-bottom:12px}
+.d1-hero-top{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;color:#9a3412;margin-bottom:7px}
+.d1-progress-pill{background:#ea580c;color:#fff;font-size:11px;font-weight:700;padding:2px 9px;border-radius:999px}
+.d1-progress-track{height:8px;background:rgba(255,255,255,.85);border-radius:999px;overflow:hidden;margin-bottom:10px}
+.d1-progress-fill{height:100%;background:linear-gradient(90deg,#f97316,#16a34a);border-radius:999px;transition:width .3s}
+.d1-action-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:7px}
+.d1-action-btn{border:none;border-radius:11px;padding:9px 8px;font:12.5px 'Jua',sans-serif;cursor:pointer;box-shadow:none}
+.d1-action-btn.primary{background:linear-gradient(135deg,#7c3aed,#4f46e5);color:#fff}
+.d1-action-btn.warn{background:linear-gradient(135deg,#ea580c,#dc2626);color:#fff}
+.d1-action-btn:disabled{opacity:.45;cursor:not-allowed}
+.d1-print-btn{width:100%;background:#fff;color:#9a3412;border:1.5px solid #fdba74;border-radius:11px;padding:8px;font:12.5px 'Jua',sans-serif;cursor:pointer;box-shadow:none}
+.d1-complete-banner{background:#f0fdf4;border:1.5px solid #86efac;color:#166534;border-radius:12px;padding:9px 12px;margin-bottom:12px;font-size:12.5px;font-weight:700;text-align:center}
+.d1-section-label{font:14px 'Jua',sans-serif;color:#1e293b;margin:8px 0 7px}
+.d1-subject-block{margin-bottom:12px}
+.d1-subject-title{font-size:12.5px;font-weight:800;color:#1e3a8a;background:#eff6ff;border-left:4px solid #3b82f6;padding:5px 9px;border-radius:0 8px 8px 0;margin-bottom:7px}
+.d1-check-card{display:flex;align-items:flex-start;gap:8px;background:#fff;border:1.5px solid #e2e8f0;border-radius:12px;padding:9px 10px;margin-bottom:6px;cursor:pointer;transition:all .15s}
+.d1-check-card.checked{background:#f0fdf4;border-color:#86efac;opacity:.86}
+.d1-check-box{font-size:16px;line-height:1.2;flex-shrink:0;margin-top:1px}
+.d1-check-content{flex:1;min-width:0}
+.d1-check-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:3px}
+.d1-tag{background:#ffedd5;color:#c2410c;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:6px;white-space:nowrap}
+.d1-check-card.checked .d1-tag{background:#dcfce7;color:#15803d}
+.d1-check-title{font-size:13px;font-weight:800;color:#0f172a}
+.d1-check-card.checked .d1-check-title{text-decoration:line-through;color:#166534}
+.d1-check-body{font-size:12px;color:#334155;line-height:1.5}
+.d1-wrong-list{display:flex;flex-direction:column;gap:7px}
+.d1-wrong-card{background:#fff5f5;border:1px solid #fecaca;border-left:4px solid #ef4444;border-radius:11px;padding:9px 10px}
+.d1-wrong-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:11px}
+.d1-wrong-subj{font-weight:800;color:#991b1b}
+.d1-wrong-cnt{background:#fee2e2;color:#b91c1c;padding:1px 7px;border-radius:999px;font-weight:700}
+.d1-wrong-q{font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:3px;line-height:1.4}
+.d1-wrong-a{font-size:12px;font-weight:700;color:#059669}
+.d1-wrong-e{font-size:11.5px;color:#475569;margin-top:3px;line-height:1.4}
+.d1-wrong-empty{background:#f0fdf4;border:1px dashed #86efac;border-radius:12px;padding:12px;font-size:12.5px;color:#166534;text-align:center;line-height:1.5}
+
+@media(max-width:600px){.main-mode-nav{gap:4px}.main-mode-btn{padding:10px 5px;gap:4px;font-size:11px}.main-mode-btn span{font-size:15px}.exam-quiz-card,.review-quiz-card{padding:20px 14px;border-radius:22px}.exam-question{font-size:18px}.exam-option-btn{font-size:14px;padding:12px 10px}.exam-submode-btn{font-size:12px;padding:8px 4px}.d1-action-grid{grid-template-columns:1fr}.student-access-grid{grid-template-columns:1fr}.dad-piggy-stat .val{font-size:15px}}

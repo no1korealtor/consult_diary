@@ -2139,7 +2139,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             }
             examSubMode = mode;
             examWrongDrillDone = false;
-            if (mode === 'analysis' || (mode === 'mock' && mockExamState.phase !== 'running')) {
+            if (mode === 'analysis' || mode === 'd1' || (mode === 'mock' && mockExamState.phase !== 'running')) {
                 stopExamTimer();
             } else if (mode === 'practice') {
                 examWrongDrillQueue = [];
@@ -2789,6 +2789,410 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             `;
         }
 
+        // ===================================================
+        // 🔥 시험 전날(D-1) "정말 이것만은 꼭 보고 가자!" 필승 모드 & A4 1장 인쇄
+        // ===================================================
+        let examD1DayIndex = null;
+
+        function getDefaultExamD1DayIndex() {
+            const now = new Date();
+            const dStr = getLocalDateStr(now);
+            const hour = now.getHours();
+            if ((dStr === '2026-12-14' && hour >= 11) || (dStr === '2026-12-15' && hour < 11)) return 1;
+            if ((dStr === '2026-12-15' && hour >= 11) || (dStr === '2026-12-16' && hour < 11)) return 2;
+            return 0;
+        }
+
+        function getExamD1Days() {
+            const days = (typeof EXAM_SCHEDULE_INFO !== 'undefined' && Array.isArray(EXAM_SCHEDULE_INFO.days))
+                ? EXAM_SCHEDULE_INFO.days
+                : [
+                    { date: '12/14(월)', items: [{ subject: '국어' }, { subject: '과학' }] },
+                    { date: '12/15(화)', items: [{ subject: '역사' }, { subject: '영어' }] },
+                    { date: '12/16(수)', items: [{ subject: '수학' }, { subject: '한문' }] }
+                ];
+            return days.map((d, idx) => ({
+                idx,
+                dayLabel: `${idx + 1}일차`,
+                date: d.date,
+                subjects: (d.items || []).map(it => it.subject)
+            }));
+        }
+
+        function getExamD1CheckedMap() {
+            const key = `examD1Checked_${userNickname || '아람'}`;
+            try {
+                return JSON.parse(localStorage.getItem(key) || '{}') || {};
+            } catch (e) {
+                return {};
+            }
+        }
+
+        function toggleExamD1Check(itemId) {
+            const key = `examD1Checked_${userNickname || '아람'}`;
+            const map = getExamD1CheckedMap();
+            map[itemId] = !map[itemId];
+            localStorage.setItem(key, JSON.stringify(map));
+            renderCard();
+        }
+
+        function selectExamD1Day(idx) {
+            examD1DayIndex = idx;
+            renderCard();
+        }
+
+        function startD1WrongDrill(dayIdx) {
+            const days = getExamD1Days();
+            const day = days[dayIdx] || days[0];
+            const analysis = getExamAnalysisData();
+            const items = analysis.needReviewItems.filter(it => day.subjects.includes(it.quiz.subject));
+            if (items.length === 0) {
+                alert(`${day.dayLabel}(${day.subjects.join('·')})에는 지금 다시 풀 오답이 없어요! 👏 아래 10문제 최종 워밍업을 해볼까요?`);
+                return;
+            }
+            examWrongDrillQueue = items.map(it => it.quiz);
+            examWrongDrillIndex = 0;
+            examWrongDrillDone = false;
+            examWrongDrillLabel = `D-1 ${day.dayLabel} (${day.subjects.join('·')}) 오답 최종 점검`;
+            examSubMode = 'wrong_drill';
+            currentExamDisplay = createExamDisplayItem(examWrongDrillQueue[0], true);
+            selectedExamOption = null;
+            isExamAnswerSubmitted = false;
+            examQuestionShownAt = Date.now();
+            examNextUnlockAt = 0;
+            examLastElapsedSec = 0;
+            examLastSuspectGuess = false;
+            renderCard();
+        }
+
+        function startD1FinalSprint(dayIdx) {
+            const days = getExamD1Days();
+            const day = days[dayIdx] || days[0];
+            const metrics = getExamAdaptiveMetrics();
+            const picked = [];
+            const perSubj = 5;
+
+            day.subjects.forEach(subj => {
+                const sm = metrics.subjectMap[subj];
+                if (!sm) return;
+                const used = new Set();
+                const subjPicked = [];
+
+                // 1) 미해결 오답 최대 3문제 우선 편성
+                const wrongs = [...sm.needsReviewList].sort((a, b) => {
+                    const aU = !a.rec.isCorrect ? 1 : 0;
+                    const bU = !b.rec.isCorrect ? 1 : 0;
+                    if (bU !== aU) return bU - aU;
+                    return (b.rec.wrongCount || 0) - (a.rec.wrongCount || 0);
+                });
+                for (let i = 0; i < wrongs.length && subjPicked.length < 3 && subjPicked.length < perSubj; i++) {
+                    const q = wrongs[i].quiz;
+                    if (!used.has(q.id)) {
+                        used.add(q.id);
+                        subjPicked.push(q);
+                    }
+                }
+
+                // 2) 미풀이 핵심 문제 단원 균형으로 채우기
+                const unseenByUnit = {};
+                sm.unseenList.forEach(e => {
+                    if (!unseenByUnit[e.quiz.unit]) unseenByUnit[e.quiz.unit] = [];
+                    unseenByUnit[e.quiz.unit].push(e.quiz);
+                });
+                const unitKeys = Object.keys(unseenByUnit);
+                let more = true;
+                while (more && subjPicked.length < perSubj) {
+                    more = false;
+                    for (let ui = 0; ui < unitKeys.length && subjPicked.length < perSubj; ui++) {
+                        const bucket = unseenByUnit[unitKeys[ui]];
+                        if (bucket && bucket.length > 0) {
+                            const q = bucket.shift();
+                            more = true;
+                            if (!used.has(q.id)) {
+                                used.add(q.id);
+                                subjPicked.push(q);
+                            }
+                        }
+                    }
+                }
+
+                // 3) 부족하면 가장 오래 전에 푼 문제로 채우기
+                const mastered = [...sm.masteredList].sort((a, b) => new Date(a.rec.lastAttemptAt || 0) - new Date(b.rec.lastAttemptAt || 0));
+                for (let i = 0; i < mastered.length && subjPicked.length < perSubj; i++) {
+                    const q = mastered[i].quiz;
+                    if (!used.has(q.id)) {
+                        used.add(q.id);
+                        subjPicked.push(q);
+                    }
+                }
+                picked.push(...subjPicked);
+            });
+
+            if (picked.length === 0) {
+                alert('출제할 문제가 없습니다.');
+                return;
+            }
+            examWrongDrillQueue = interleaveBySubject(picked);
+            examWrongDrillIndex = 0;
+            examWrongDrillDone = false;
+            examWrongDrillLabel = `⚡ D-1 ${day.dayLabel} (${day.subjects.join('·')}) 핵심 ${examWrongDrillQueue.length}문제 최종 워밍업`;
+            examSubMode = 'wrong_drill';
+            currentExamDisplay = createExamDisplayItem(examWrongDrillQueue[0], true);
+            selectedExamOption = null;
+            isExamAnswerSubmitted = false;
+            examQuestionShownAt = Date.now();
+            examNextUnlockAt = 0;
+            examLastElapsedSec = 0;
+            examLastSuspectGuess = false;
+            renderCard();
+        }
+
+        function getDayWrongItemsForD1(daySubjects, fromDadView = false) {
+            if (!fromDadView) {
+                const analysis = getExamAnalysisData();
+                return analysis.needReviewItems
+                    .filter(it => daySubjects.includes(it.quiz.subject))
+                    .map(it => ({
+                        subject: it.quiz.subject,
+                        unit: it.quiz.unit || '',
+                        question: it.quiz.question,
+                        answer: it.quiz.options[it.quiz.answer] || '',
+                        explanation: it.quiz.explanation || '',
+                        wrongCount: it.rec.wrongCount || 1
+                    }));
+            }
+            // 아빠 화면에서는 Supabase에서 불러온 아람이 recentQuizLogs 기반으로 해당 2과목 오답 추출
+            const byKey = {};
+            [...(recentQuizLogs || [])].reverse().forEach(l => {
+                if (l.subject !== 'EXAM_QUIZ') return;
+                let d = {};
+                try { d = JSON.parse(l.detail); } catch (e) { return; }
+                if (!daySubjects.includes(d.subject)) return;
+                const key = d.questionId || d.question || l.content;
+                if (!key) return;
+                if (!byKey[key]) {
+                    byKey[key] = {
+                        subject: d.subject,
+                        unit: d.unit || '',
+                        question: d.question || l.content,
+                        answer: d.answer || '',
+                        explanation: d.explanation || '',
+                        wrongCount: 0,
+                        lastCorrect: true
+                    };
+                }
+                if (!d.isCorrect) {
+                    byKey[key].wrongCount++;
+                    byKey[key].lastCorrect = false;
+                } else {
+                    byKey[key].lastCorrect = true;
+                }
+            });
+            return Object.values(byKey)
+                .filter(x => x.wrongCount > 0 && !x.lastCorrect)
+                .sort((a, b) => b.wrongCount - a.wrongCount);
+        }
+
+        function printD1CheatSheet(dayIdx, fromDadView = false) {
+            const days = getExamD1Days();
+            const day = days[dayIdx] || days[0];
+            const essentialsMap = (typeof EXAM_LAST_MINUTE_ESSENTIALS !== 'undefined') ? EXAM_LAST_MINUTE_ESSENTIALS : {};
+            const wrongItems = getDayWrongItemsForD1(day.subjects, fromDadView).slice(0, 8);
+            const studentLabel = fromDadView ? getTargetChild() : (userNickname || '아람');
+
+            const subjectsHtml = day.subjects.map(subj => {
+                const list = essentialsMap[subj] || [];
+                const rows = list.map((item, idx) => `
+                    <div class="item">
+                        <div class="item-top">
+                            <span class="chk">☐</span>
+                            <span class="tag">${escapeHtml(item.tag)}</span>
+                            <strong>${idx + 1}. ${escapeHtml(item.title)}</strong>
+                        </div>
+                        <div class="item-body">${escapeHtml(item.body)}</div>
+                    </div>
+                `).join('');
+                return `
+                    <div class="subj-box">
+                        <div class="subj-head">📌 ${escapeHtml(subj)} — 이것만은 꼭 외우고 들어가기!</div>
+                        ${rows}
+                    </div>
+                `;
+            }).join('');
+
+            const wrongsHtml = wrongItems.length > 0 ? `
+                <div class="wrong-box">
+                    <div class="wrong-head">💥 ${escapeHtml(studentLabel)}이(가) 실제로 틀렸던 함정 TOP ${wrongItems.length} (마지막 1분 점검!)</div>
+                    <div class="wrong-grid">
+                        ${wrongItems.map((w, i) => `
+                            <div class="wrong-item">
+                                <div class="w-q"><strong>[${escapeHtml(w.subject)}]</strong> ${i + 1}. ${escapeHtml(w.question)}</div>
+                                <div class="w-a">⭕ 정답: ${escapeHtml(w.answer)}</div>
+                                ${w.explanation ? `<div class="w-e">💡 ${escapeHtml(w.explanation)}</div>` : ''}
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            ` : `
+                <div class="wrong-box empty">
+                    <div class="wrong-head">✨ ${escapeHtml(studentLabel)}의 ${day.subjects.join('·')} 미해결 오답 없음!</div>
+                    <div style="font-size:9pt; color:#166534;">위의 핵심 체크리스트만 한 번 더 소리 내어 읽고 자신 있게 시험장에 들어가세요! 💪</div>
+                </div>
+            `;
+
+            const win = window.open('', '_blank', 'width=900,height=1050');
+            if (!win) {
+                alert('팝업이 차단되어 있습니다. 브라우저 팝업 허용 후 다시 눌러 주세요!');
+                return;
+            }
+            win.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>D-1 필승 요약 (${day.dayLabel} ${day.subjects.join('·')})</title>
+            <style>
+                @page { size: A4 portrait; margin: 10mm; }
+                * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; margin: 0; padding: 14px; color: #1e293b; background: #f1f5f9; font-size: 9pt; line-height: 1.45; }
+                .bar { max-width: 210mm; margin: 0 auto 10px; background: #1e1b4b; color: #fff; padding: 9px 14px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; }
+                .bar button { background: #f59e0b; color: #1e1b4b; border: none; padding: 7px 14px; border-radius: 7px; font-weight: 800; cursor: pointer; }
+                .sheet { max-width: 210mm; margin: 0 auto; background: #fff; padding: 11mm 12mm; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.1); }
+                .hero { background: linear-gradient(135deg, #c2410c, #ea580c); color: #fff; padding: 10px 14px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+                .hero h1 { margin: 0; font-size: 14pt; }
+                .hero .sub { font-size: 8.5pt; opacity: .95; }
+                .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+                .subj-box { border: 1.4px solid #cbd5e1; border-radius: 8px; padding: 8px 9px; }
+                .subj-head { font-size: 10pt; font-weight: 800; color: #1e3a8a; border-bottom: 2px solid #3b82f6; padding-bottom: 4px; margin-bottom: 6px; }
+                .item { border-bottom: 1px dashed #e2e8f0; padding: 4px 0; }
+                .item:last-child { border-bottom: none; }
+                .item-top { font-size: 8.8pt; margin-bottom: 2px; }
+                .chk { font-size: 10pt; margin-right: 3px; color: #ea580c; }
+                .tag { display: inline-block; background: #ffedd5; color: #c2410c; font-size: 7.5pt; font-weight: 800; padding: 1px 5px; border-radius: 4px; margin-right: 4px; }
+                .item-body { font-size: 8.2pt; color: #334155; padding-left: 16px; }
+                .wrong-box { border: 1.5px solid #fca5a5; background: #fff5f5; border-radius: 8px; padding: 8px 10px; }
+                .wrong-box.empty { border-color: #86efac; background: #f0fdf4; }
+                .wrong-head { font-size: 9.8pt; font-weight: 800; color: #b91c1c; margin-bottom: 6px; }
+                .wrong-box.empty .wrong-head { color: #166534; }
+                .wrong-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+                .wrong-item { background: #fff; border: 1px solid #fecaca; border-radius: 6px; padding: 5px 7px; font-size: 8pt; break-inside: avoid; }
+                .w-q { font-weight: 700; color: #0f172a; margin-bottom: 2px; }
+                .w-a { color: #059669; font-weight: 700; }
+                .w-e { color: #64748b; font-size: 7.6pt; margin-top: 2px; }
+                @media print { body { background: #fff; padding: 0; } .bar { display: none; } .sheet { box-shadow: none; padding: 0; max-width: none; } }
+            </style></head><body>
+            <div class="bar"><span>🔥 시험 전날 D-1 필승 1장 요약 (${day.dayLabel} · ${day.date} · ${day.subjects.join(' & ')})</span><button onclick="window.print()">🖨️ A4 인쇄 / PDF 저장</button></div>
+            <div class="sheet">
+                <div class="hero">
+                    <div><h1>🔥 D-1 정말 이것만은 보고 가자! (${day.dayLabel}: ${day.subjects.join(' · ')})</h1><div class="sub">시험일: ${day.date} | 08:30 입실 · 1교시 ${day.subjects[0] || ''} · 2교시 ${day.subjects[1] || ''}</div></div>
+                    <div style="font-weight:800; font-size:9.5pt; background:rgba(255,255,255,.2); padding:4px 10px; border-radius:999px;">${escapeHtml(studentLabel)} 파이널 팩</div>
+                </div>
+                <div class="cols">${subjectsHtml}</div>
+                ${wrongsHtml}
+            </div></body></html>`);
+            win.document.close();
+        }
+
+        function renderExamD1Block(container, analysis, scheduleBannerHtml, submodeTabsHtml) {
+            stopExamTimer();
+            const days = getExamD1Days();
+            const defaultDayIdx = getDefaultExamD1DayIndex();
+            if (examD1DayIndex === null || examD1DayIndex < 0 || examD1DayIndex >= days.length) {
+                examD1DayIndex = defaultDayIdx;
+            }
+            const curDay = days[examD1DayIndex];
+            const essentialsMap = (typeof EXAM_LAST_MINUTE_ESSENTIALS !== 'undefined') ? EXAM_LAST_MINUTE_ESSENTIALS : {};
+            const checkedMap = getExamD1CheckedMap();
+            const imminent = getExamImminentBoostInfo();
+
+            const dayTabsHtml = days.map(d => {
+                const isTomorrow = imminent.active && d.subjects.some(s => imminent.boostSubjects.includes(s));
+                return `
+                    <button type="button" class="d1-day-btn ${d.idx === examD1DayIndex ? 'active' : ''}" onclick="selectExamD1Day(${d.idx})">
+                        <div class="d1-day-top">${d.dayLabel} ${isTomorrow ? '<span class="d1-now-dot">내일!</span>' : ''}</div>
+                        <div class="d1-day-sub">${d.subjects.join(' · ')}</div>
+                    </button>
+                `;
+            }).join('');
+
+            let totalCheckItems = 0;
+            let checkedCount = 0;
+            const essentialsSectionsHtml = curDay.subjects.map(subj => {
+                const list = essentialsMap[subj] || [];
+                const itemsHtml = list.map(item => {
+                    totalCheckItems++;
+                    const isChecked = !!checkedMap[item.id];
+                    if (isChecked) checkedCount++;
+                    return `
+                        <div class="d1-check-card ${isChecked ? 'checked' : ''}" onclick="toggleExamD1Check('${item.id}')">
+                            <div class="d1-check-box">${isChecked ? '✅' : '⬜'}</div>
+                            <div class="d1-check-content">
+                                <div class="d1-check-head">
+                                    <span class="d1-tag">${escapeHtml(item.tag)}</span>
+                                    <span class="d1-check-title">${escapeHtml(item.title)}</span>
+                                </div>
+                                <div class="d1-check-body">${escapeHtml(item.body)}</div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                return `
+                    <div class="d1-subject-block">
+                        <div class="d1-subject-title">📌 ${escapeHtml(subj)} — 시험 직전 절대 암기 (${list.length}개)</div>
+                        ${itemsHtml}
+                    </div>
+                `;
+            }).join('');
+
+            const checkPct = totalCheckItems > 0 ? Math.round((checkedCount / totalCheckItems) * 100) : 0;
+            const dayWrongs = getDayWrongItemsForD1(curDay.subjects, false);
+
+            const wrongCardsHtml = dayWrongs.length > 0
+                ? dayWrongs.slice(0, 10).map((w, idx) => `
+                    <div class="d1-wrong-card">
+                        <div class="d1-wrong-top">
+                            <span class="d1-wrong-subj">${escapeHtml(w.subject)}${w.unit ? ` · ${escapeHtml(w.unit)}` : ''}</span>
+                            <span class="d1-wrong-cnt">오답 ${w.wrongCount}회</span>
+                        </div>
+                        <div class="d1-wrong-q">${idx + 1}. ${escapeHtml(w.question)}</div>
+                        <div class="d1-wrong-a">⭕ 정답: ${escapeHtml(w.answer)}</div>
+                        ${w.explanation ? `<div class="d1-wrong-e">💡 ${escapeHtml(w.explanation)}</div>` : ''}
+                    </div>
+                `).join('')
+                : `<div class="d1-wrong-empty">🎉 ${curDay.subjects.join('·')}에 미해결 오답이 없어요! 위 필수 체크리스트를 한 번 더 훑고 10문제 워밍업으로 감각만 유지하세요!</div>`;
+
+            container.innerHTML = `
+                <section class="exam-quiz-card">
+                    <div class="exam-heading">🔥 D-1 이것만은 꼭 보고 가자!</div>
+                    <p class="exam-subtitle">시험 전날 밤 · 등교 전 5분 필승 파이널 팩</p>
+                    ${scheduleBannerHtml}
+                    ${submodeTabsHtml}
+
+                    <div class="d1-day-tabs">${dayTabsHtml}</div>
+
+                    <div class="d1-hero-card">
+                        <div class="d1-hero-top">
+                            <span>🎯 <strong>${curDay.dayLabel} (${curDay.date})</strong> : ${curDay.subjects.join(' · ')}</span>
+                            <span class="d1-progress-pill">${checkedCount} / ${totalCheckItems} 확인 (${checkPct}%)</span>
+                        </div>
+                        <div class="d1-progress-track">
+                            <div class="d1-progress-fill" style="width:${checkPct}%;"></div>
+                        </div>
+                        <div class="d1-action-grid">
+                            <button type="button" class="d1-action-btn primary" onclick="startD1FinalSprint(${curDay.idx})">⚡ ${curDay.subjects.join('·')} 핵심 10문제 워밍업</button>
+                            <button type="button" class="d1-action-btn warn" onclick="startD1WrongDrill(${curDay.idx})" ${dayWrongs.length === 0 ? 'disabled' : ''}>🔁 이 날 내 오답만 풀기 (${dayWrongs.length})</button>
+                        </div>
+                        <button type="button" class="d1-print-btn" onclick="printD1CheatSheet(${curDay.idx}, false)">🖨️ ${curDay.dayLabel}(${curDay.subjects.join('·')}) 필승 요약 A4 1장 인쇄</button>
+                    </div>
+
+                    ${checkPct === 100 ? `<div class="d1-complete-banner">🏆 ${curDay.dayLabel} 필수 암기 100% 체크 완료! 자신감을 갖고 시험 잘 보고 와요! 💖</div>` : ''}
+
+                    <div class="d1-section-label">✅ 1단계. 소리 내어 읽고 터치해 체크하세요!</div>
+                    ${essentialsSectionsHtml}
+
+                    <div class="d1-section-label" style="margin-top:14px;">💥 2단계. 내가 틀렸던 문제만 30초 눈으로 복습 (${dayWrongs.length}개)</div>
+                    <div class="d1-wrong-list">${wrongCardsHtml}</div>
+                </section>
+            `;
+            renderExamMath(container);
+        }
+
         function renderExamQuiz(container) {
             // 기말고사 탭 진입 시에도 과거 Supabase 기록 1회 동기화하여 취약점 분석에 반영
             if (!hasReviewSynced && !isReviewSyncing) {
@@ -2803,9 +3207,16 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 <div class="exam-submode-tabs">
                     <button type="button" class="exam-submode-btn ${examSubMode === 'practice' ? 'active' : ''}" onclick="setExamSubMode('practice')">📝 실전 풀기</button>
                     <button type="button" class="exam-submode-btn ${examSubMode === 'mock' ? 'active' : ''}" onclick="setExamSubMode('mock')">⏱️ 모의고사</button>
-                    <button type="button" class="exam-submode-btn ${examSubMode === 'analysis' || examSubMode === 'wrong_drill' ? 'active' : ''}" onclick="setExamSubMode('analysis')">📊 약점·복습 (${needReviewCount})</button>
+                    <button type="button" class="exam-submode-btn ${examSubMode === 'analysis' || examSubMode === 'wrong_drill' ? 'active' : ''}" onclick="setExamSubMode('analysis')">📊 약점 (${needReviewCount})</button>
+                    <button type="button" class="exam-submode-btn d1-tab ${examSubMode === 'd1' ? 'active' : ''}" onclick="setExamSubMode('d1')">🔥 D-1 필승</button>
                 </div>
             `;
+
+            // 🔥 시험 전날(D-1) "정말 이것만은 보고 가자!" 필승 모드 화면
+            if (examSubMode === 'd1') {
+                renderExamD1Block(container, analysis, scheduleBannerHtml, submodeTabsHtml);
+                return;
+            }
 
             // ⏱️ 실전 모의고사 모드 화면
             if (examSubMode === 'mock') {
@@ -6072,6 +6483,14 @@ async function insertStudyLog(subject, content, detail) {
                                 <a href="english_workbook.html" target="_blank" rel="noopener" class="exam-wb-link eng">📘 영어 워크북</a>
                                 <a href="math_workbook.html" target="_blank" rel="noopener" class="exam-wb-link math">📐 수학 워크북</a>
                                 <a href="hanmun_final_workbook.html" target="_blank" rel="noopener" class="exam-wb-link hanmun">📜 한문 워크북</a>
+                            </div>
+                        </div>
+                        <div class="exam-workbook-bar" style="margin:0 0 12px; padding:8px 11px; border-radius:11px; background:#fff7ed; border:1px solid #fdba74;">
+                            <span class="exam-wb-label" style="color:#c2410c;">🔥 D-1 시험 전날 1장 필승 요약 인쇄 (아람 오답 포함)</span>
+                            <div class="exam-wb-links">
+                                <button type="button" class="exam-wb-link d1-print-chip" onclick="printD1CheatSheet(0, true)">1일차 국어·과학</button>
+                                <button type="button" class="exam-wb-link d1-print-chip" onclick="printD1CheatSheet(1, true)">2일차 역사·영어</button>
+                                <button type="button" class="exam-wb-link d1-print-chip" onclick="printD1CheatSheet(2, true)">3일차 수학·한문</button>
                             </div>
                         </div>
                     ` : ''}
