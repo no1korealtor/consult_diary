@@ -3253,8 +3253,11 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             const quiz = COMMON_QUIZ_POOL[currentQuizIndex % COMMON_QUIZ_POOL.length];
             const isCorrect = (selectedQuizOption === quiz.answer);
 
+            const currentTodayAnsweredBefore = quizBankState.todayAnswered || 0;
+            const commonRewardedWon = (isCorrect && currentTodayAnsweredBefore < 10) ? 50 : 0;
+
             // 풀이 기록을 Supabase study_logs에 실시간 저장 (아빠 리포트 및 오답노트용)
-            logQuizAnswerToDb(quiz, selectedQuizOption, isCorrect);
+            logQuizAnswerToDb(quiz, selectedQuizOption, isCorrect, commonRewardedWon);
 
             // 🧠 UniversalReviewManager에 오답/정답 상태 기록 (망각곡선 복습 큐에 등록)
             if (typeof UniversalReviewManager !== 'undefined') {
@@ -3306,7 +3309,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             renderCard();
         }
 
-                async function logQuizAnswerToDb(quiz, chosenOptionIdx, isCorrect) {
+        async function logQuizAnswerToDb(quiz, chosenOptionIdx, isCorrect, rewardedWon = 0) {
             try {
                 const logDetail = JSON.stringify({
                     category: quiz.category,
@@ -3314,6 +3317,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     chosen: quiz.options[chosenOptionIdx],
                     answer: quiz.options[quiz.answer],
                     isCorrect: isCorrect,
+                    rewardedWon: rewardedWon,
                     explanation: quiz.explanation,
                     user: userNickname || '아람'
                 });
@@ -4748,27 +4752,44 @@ async function insertStudyLog(subject, content, detail) {
             `;
         }
 
+        let dadAramQuizBank = null;
+        let dadRewardDateFilter = 'ALL';
+        let dadRewardShowAllItems = false;
+
         async function loadRecentQuizLogs() {
             if (isQuizLogsLoading) return;
             isQuizLogsLoading = true;
             const targetChild = getTargetChild();
+            const isDad = (userNickname === '아빠');
             try {
-                // 내 자녀 퀴즈 로그(상식 + 기말고사 대비) & 전체 아이들(공동 오답 교차 분석용: 상식 + 기말고사) 병렬 조회
-                const [myChildRes, allChildrenRes] = await Promise.all([
+                // 내 자녀 퀴즈 로그(상식 + 기말고사 대비) & 전체 아이들(공동 오답 교차 분석용) & 아빠 전용 아람이 저금통 동기화 병렬 조회
+                const queries = [
                     supabaseClient
                         .from('study_logs')
                         .select('*')
                         .in('subject', ['COMMON_QUIZ', 'EXAM_QUIZ'])
                         .eq('creator', targetChild)
                         .order('created_at', { ascending: false })
-                        .limit(80),
+                        .limit(isDad ? 400 : 80),
                     supabaseClient
                         .from('study_logs')
                         .select('*')
                         .in('subject', ['COMMON_QUIZ', 'EXAM_QUIZ'])
                         .order('created_at', { ascending: false })
                         .limit(250)
-                ]);
+                ];
+                if (isDad) {
+                    queries.push(
+                        supabaseClient
+                            .from('study_words')
+                            .select('meaning')
+                            .eq('subject', 'QUIZ_BANK_SYNC')
+                            .eq('word', 'QUIZ_BANK_SYNC_아람')
+                            .limit(1)
+                    );
+                }
+
+                const [myChildRes, allChildrenRes, bankRes] = await Promise.all(queries);
 
                 if (!myChildRes.error && myChildRes.data) {
                     recentQuizLogs = myChildRes.data;
@@ -4776,12 +4797,311 @@ async function insertStudyLog(subject, content, detail) {
                 if (!allChildrenRes.error && allChildrenRes.data) {
                     allChildQuizLogs = allChildrenRes.data;
                 }
+                if (isDad && bankRes && !bankRes.error && Array.isArray(bankRes.data) && bankRes.data.length > 0) {
+                    try {
+                        const raw = bankRes.data[0].meaning;
+                        dadAramQuizBank = (typeof raw === 'string') ? JSON.parse(raw) : raw;
+                    } catch (parseErr) {
+                        console.error('dadAramQuizBank parse error:', parseErr);
+                    }
+                }
             } catch(e) {
                 console.error("loadRecentQuizLogs error:", e);
             } finally {
                 isQuizLogsLoading = false;
                 renderHabitSection();
             }
+        }
+
+        // 🪙 아빠 전용: 아람이 문제 풀이 적립금(저금통 · 오늘 적립 · 누적 · 과목별/날짜별 상세 내역) 집계
+        function computeAramRewardLedger() {
+            const todayStr = getLocalDateStr(new Date());
+            const chronological = [...(recentQuizLogs || [])].sort(
+                (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0)
+            );
+
+            const seenExamRewardKeys = new Set();
+            const commonDailyCorrectCounts = {};
+            const rewardedItems = [];
+            const byDateMap = {};
+            const bySubjectMap = {};
+
+            let logTotalWon = 0;
+            let examRewardedCount = 0;
+            let commonRewardedCount = 0;
+            let todayWon = 0;
+            let todayCount = 0;
+
+            chronological.forEach(row => {
+                let d = {};
+                try { d = (typeof row.detail === 'string') ? JSON.parse(row.detail) : (row.detail || {}); } catch (e) { d = {}; }
+                const isExam = (row.subject === 'EXAM_QUIZ');
+                const dt = new Date(row.created_at || Date.now());
+                const dateStr = getLocalDateStr(dt);
+                let won = 0;
+
+                if (isExam) {
+                    const qKey = d.questionId || d.question || row.content || '';
+                    if (typeof d.rewardedWon === 'number') {
+                        won = d.rewardedWon;
+                        if (won > 0 && qKey) seenExamRewardKeys.add(qKey);
+                    } else if (d.isCorrect && !d.suspectGuess && qKey && !seenExamRewardKeys.has(qKey)) {
+                        won = 50;
+                        seenExamRewardKeys.add(qKey);
+                    }
+                } else {
+                    if (typeof d.rewardedWon === 'number') {
+                        won = d.rewardedWon;
+                    } else if (d.isCorrect) {
+                        commonDailyCorrectCounts[dateStr] = (commonDailyCorrectCounts[dateStr] || 0) + 1;
+                        if (commonDailyCorrectCounts[dateStr] <= 10) {
+                            won = 50;
+                        }
+                    }
+                }
+
+                if (won > 0) {
+                    const subjectLabel = isExam ? (d.subject || '기말') : '상식';
+                    const unitLabel = isExam ? (d.unit || d.category || '') : (d.category || '상식');
+                    const timeStr = `${dt.getMonth() + 1}/${dt.getDate()} ${dt.getHours().toString().padStart(2, '0')}:${dt.getMinutes().toString().padStart(2, '0')}`;
+
+                    logTotalWon += won;
+                    if (isExam) examRewardedCount++;
+                    else commonRewardedCount++;
+
+                    if (dateStr === todayStr) {
+                        todayWon += won;
+                        todayCount++;
+                    }
+
+                    if (!byDateMap[dateStr]) {
+                        byDateMap[dateStr] = { dateStr, won: 0, count: 0, subjects: {} };
+                    }
+                    byDateMap[dateStr].won += won;
+                    byDateMap[dateStr].count++;
+                    byDateMap[dateStr].subjects[subjectLabel] = (byDateMap[dateStr].subjects[subjectLabel] || 0) + 1;
+
+                    if (!bySubjectMap[subjectLabel]) {
+                        bySubjectMap[subjectLabel] = { subject: subjectLabel, won: 0, count: 0 };
+                    }
+                    bySubjectMap[subjectLabel].won += won;
+                    bySubjectMap[subjectLabel].count++;
+
+                    rewardedItems.push({
+                        created_at: row.created_at,
+                        dateStr,
+                        timeStr,
+                        won,
+                        isExam,
+                        subjectLabel,
+                        unitLabel,
+                        question: (d.question || row.content || '').trim(),
+                        chosen: d.chosen || d.answer || ''
+                    });
+                }
+            });
+
+            rewardedItems.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+            const byDate = Object.values(byDateMap).sort((a, b) => b.dateStr.localeCompare(a.dateStr));
+            const bySubject = Object.values(bySubjectMap).sort((a, b) => b.won - a.won);
+
+            const quizCoupons = (rewardCoupons || []).filter(c => c.type === 'QUIZ_20_ANSWER');
+            const pendingQuizCoupons = quizCoupons.filter(c => c.status === 'PENDING');
+            const couponTotalWon = quizCoupons.length * 2000;
+            const pendingCouponWon = pendingQuizCoupons.length * 2000;
+
+            const syncedPoints = (dadAramQuizBank && typeof dadAramQuizBank.currentPoints === 'number')
+                ? dadAramQuizBank.currentPoints
+                : null;
+            const currentPiggyWon = (syncedPoints !== null) ? syncedPoints : (logTotalWon % 2000);
+            const bankBasedTotalWon = couponTotalWon + currentPiggyWon;
+            const lifetimeTotalWon = Math.max(bankBasedTotalWon, logTotalWon);
+            const totalRewardedExamIds = (dadAramQuizBank && Array.isArray(dadAramQuizBank.rewardedExamIds))
+                ? dadAramQuizBank.rewardedExamIds.length
+                : examRewardedCount;
+
+            return {
+                todayStr,
+                currentPiggyWon,
+                piggyPercent: Math.min(100, Math.round((currentPiggyWon / 2000) * 100)),
+                todayWon,
+                todayCount,
+                lifetimeTotalWon,
+                logTotalWon,
+                quizCoupons,
+                pendingQuizCoupons,
+                couponTotalWon,
+                pendingCouponWon,
+                examRewardedCount: Math.max(examRewardedCount, totalRewardedExamIds),
+                commonRewardedCount,
+                byDate,
+                bySubject,
+                rewardedItems
+            };
+        }
+
+        function openDadRewardLedger() {
+            currentDadSubTab = 'study';
+            renderHabitSection();
+            setTimeout(() => {
+                const el = document.getElementById('dad-aram-reward-ledger');
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 60);
+        }
+
+        function setDadRewardDateFilter(dateKey) {
+            dadRewardDateFilter = dateKey;
+            dadRewardShowAllItems = false;
+            renderHabitSection();
+        }
+
+        function toggleDadRewardShowAll() {
+            dadRewardShowAllItems = !dadRewardShowAllItems;
+            renderHabitSection();
+        }
+
+        // 🪙 아빠 첫 화면 상단 요약 카드 (출결 탭·리포트 탭 어디서든 즉시 확인)
+        function generateDadAramPiggyBannerHtml() {
+            if (userNickname !== '아빠') return '';
+            const ledger = computeAramRewardLedger();
+            const pendingBadge = ledger.pendingQuizCoupons.length > 0
+                ? `<span class="dad-piggy-pending-pill">🎟️ 미지급 쿠폰 ${ledger.pendingQuizCoupons.length}장 (${ledger.pendingCouponWon.toLocaleString()}원)</span>`
+                : `<span class="dad-piggy-ok-pill">🎟️ 2,000원 쿠폰 총 ${ledger.quizCoupons.length}장</span>`;
+
+            return `
+                <div class="dad-piggy-card">
+                    <div class="dad-piggy-header">
+                        <div class="dad-piggy-title">🪙 아람이 문제 풀이 적립금 현황</div>
+                        <div class="dad-piggy-actions">
+                            ${currentDadSubTab !== 'study' ? `<button type="button" class="dad-piggy-detail-btn" onclick="openDadRewardLedger()">📜 적립 내역 보기 →</button>` : ''}
+                            <button type="button" class="dad-piggy-refresh-btn" onclick="loadRecentQuizLogs()" ${isQuizLogsLoading ? 'disabled' : ''} title="적립금 새로고침">🔄</button>
+                        </div>
+                    </div>
+                    <div class="dad-piggy-grid">
+                        <div class="dad-piggy-stat highlight">
+                            <div class="lbl">현재 저금통</div>
+                            <div class="val">${ledger.currentPiggyWon.toLocaleString()}원</div>
+                            <div class="sub">/ 2,000원 (${ledger.piggyPercent}%)</div>
+                        </div>
+                        <div class="dad-piggy-stat">
+                            <div class="lbl">오늘 적립</div>
+                            <div class="val" style="color:#059669;">+${ledger.todayWon.toLocaleString()}원</div>
+                            <div class="sub">${ledger.todayCount}문제 적립</div>
+                        </div>
+                        <div class="dad-piggy-stat">
+                            <div class="lbl">누적 총 적립</div>
+                            <div class="val" style="color:#b45309;">${ledger.lifetimeTotalWon.toLocaleString()}원</div>
+                            <div class="sub">쿠폰+저금통 합산</div>
+                        </div>
+                    </div>
+                    <div class="dad-piggy-bar-track">
+                        <div class="dad-piggy-bar-fill" style="width:${ledger.piggyPercent}%;"></div>
+                    </div>
+                    <div class="dad-piggy-foot">
+                        ${pendingBadge}
+                        <span style="font-size:11px; color:#92400e;">기말 ${ledger.examRewardedCount}문제 · 상식 ${ledger.commonRewardedCount}문제 적립</span>
+                    </div>
+                </div>
+            `;
+        }
+
+        // 📜 아빠 탭 2 최상단: 아람이 적립금 상세 장부 (+50원 적립 문제만 필터링 조회)
+        function generateDadAramRewardLedgerHtml() {
+            if (userNickname !== '아빠') return '';
+            const ledger = computeAramRewardLedger();
+
+            const subjectChipsHtml = ledger.bySubject.length > 0
+                ? ledger.bySubject.map(s => `<span class="dad-reward-subj-chip">${escapeHtml(s.subject)} <strong>+${s.won.toLocaleString()}원</strong> (${s.count})</span>`).join('')
+                : `<span style="font-size:12px; color:#94a3b8;">아직 적립된 문제 기록이 없습니다.</span>`;
+
+            const dateFiltersHtml = [
+                `<button type="button" class="dad-reward-date-btn ${dadRewardDateFilter === 'ALL' ? 'active' : ''}" onclick="setDadRewardDateFilter('ALL')">전체 (${ledger.rewardedItems.length})</button>`,
+                `<button type="button" class="dad-reward-date-btn ${dadRewardDateFilter === 'TODAY' ? 'active' : ''}" onclick="setDadRewardDateFilter('TODAY')">오늘 +${ledger.todayWon.toLocaleString()}원</button>`,
+                ...ledger.byDate.slice(0, 7).map(day => {
+                    const label = day.dateStr === ledger.todayStr ? '오늘' : `${parseInt(day.dateStr.slice(5, 7), 10)}/${parseInt(day.dateStr.slice(8, 10), 10)}`;
+                    if (day.dateStr === ledger.todayStr) return '';
+                    return `<button type="button" class="dad-reward-date-btn ${dadRewardDateFilter === day.dateStr ? 'active' : ''}" onclick="setDadRewardDateFilter('${day.dateStr}')">${label} (+${day.won.toLocaleString()}원)</button>`;
+                })
+            ].filter(Boolean).join('');
+
+            const filteredItems = ledger.rewardedItems.filter(it => {
+                if (dadRewardDateFilter === 'ALL') return true;
+                if (dadRewardDateFilter === 'TODAY') return it.dateStr === ledger.todayStr;
+                return it.dateStr === dadRewardDateFilter;
+            });
+
+            const filteredWon = filteredItems.reduce((sum, it) => sum + it.won, 0);
+            const visibleLimit = dadRewardShowAllItems ? filteredItems.length : 20;
+            const visibleItems = filteredItems.slice(0, visibleLimit);
+
+            const itemsHtml = visibleItems.length === 0
+                ? `<div style="text-align:center; padding:16px 10px; color:#94a3b8; font-size:12.5px;">선택한 기간에 +50원 적립된 문제가 없습니다.</div>`
+                : visibleItems.map(it => `
+                    <div class="dad-reward-item">
+                        <div class="dad-reward-item-top">
+                            <span class="dad-reward-item-badges">
+                                <span class="dad-reward-won-pill">+${it.won}원</span>
+                                <span class="dad-reward-subj-pill">${it.isExam ? '📚 ' : '🧠 '}${escapeHtml(it.subjectLabel)}${it.unitLabel ? ` · ${escapeHtml(it.unitLabel)}` : ''}</span>
+                            </span>
+                            <span class="dad-reward-item-time">${it.timeStr}</span>
+                        </div>
+                        <div class="dad-reward-item-q">${escapeHtml(it.question)}</div>
+                        ${it.chosen ? `<div class="dad-reward-item-ans">⭕ 정답: ${escapeHtml(it.chosen)}</div>` : ''}
+                    </div>
+                `).join('');
+
+            const pendingCouponsHtml = ledger.pendingQuizCoupons.length > 0 ? `
+                <div class="dad-reward-pending-box">
+                    <div style="font-size:12.5px; font-weight:bold; color:#9a3412; margin-bottom:6px;">
+                        🎁 정산 대기 중인 2,000원 퀴즈 쿠폰 (${ledger.pendingQuizCoupons.length}장 · 총 ${ledger.pendingCouponWon.toLocaleString()}원)
+                    </div>
+                    ${ledger.pendingQuizCoupons.map(c => `
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#fff; border:1px solid #fed7aa; border-radius:9px; padding:7px 9px; margin-bottom:5px;">
+                            <div style="font-size:12px; color:#1e293b;">
+                                <strong>${escapeHtml(c.title)}</strong>
+                                <span style="color:#64748b; font-size:11px; margin-left:4px;">(${c.date} 달성)</span>
+                            </div>
+                            <button type="button" onclick="updateCouponStatus('${c.id}', 'CLAIMED')" style="background:#10b981; color:#fff; border:none; padding:5px 10px; border-radius:8px; font-size:11px; font-weight:bold; cursor:pointer; flex-shrink:0;">지급완료</button>
+                        </div>
+                    `).join('')}
+                </div>
+            ` : '';
+
+            return `
+                <div class="dad-reward-ledger" id="dad-aram-reward-ledger">
+                    <div class="dad-reward-ledger-header">
+                        <div class="dad-reward-ledger-title">🪙 아람이 퀴즈 적립금 &amp; 상세 내역</div>
+                        <button type="button" class="quiz-report-refresh-btn" onclick="loadRecentQuizLogs()" title="적립 내역 새로고침">🔄</button>
+                    </div>
+
+                    ${pendingCouponsHtml}
+
+                    <div style="font-size:11.5px; font-weight:bold; color:#78350f; margin-bottom:5px;">📌 과목별 누적 적립 (최근 400풀이 기준)</div>
+                    <div class="dad-reward-subj-row">
+                        ${subjectChipsHtml}
+                    </div>
+
+                    <div style="font-size:11.5px; font-weight:bold; color:#78350f; margin:10px 0 5px;">📅 날짜별 적립 내역 필터</div>
+                    <div class="dad-reward-filter-row">
+                        ${dateFiltersHtml}
+                    </div>
+
+                    <div class="dad-reward-list-meta">
+                        <span>선택 기간 적립: <strong>+${filteredWon.toLocaleString()}원</strong> (${filteredItems.length}문제)</span>
+                        <span style="font-size:11px; color:#92400e;">+50원 적립된 정답만 표시</span>
+                    </div>
+
+                    <div class="dad-reward-list">
+                        ${itemsHtml}
+                    </div>
+
+                    ${filteredItems.length > 20 ? `
+                        <button type="button" class="dad-reward-more-btn" onclick="toggleDadRewardShowAll()">
+                            ${dadRewardShowAllItems ? '▲ 최근 20건만 접어보기' : `▼ 전체 ${filteredItems.length}건 모두 보기`}
+                        </button>
+                    ` : ''}
+                </div>
+            `;
         }
 
         // 🔍 두 아이(아람 & 친구 기말고사 / 상식 퀴즈) 공동 오답(고난도 함정 문제) 추출 함수
@@ -5354,7 +5674,7 @@ async function insertStudyLog(subject, content, detail) {
                     </div>
                 `;
             } else {
-                logItemsHtml = parsedLogs.map(item => {
+                logItemsHtml = parsedLogs.slice(0, 80).map(item => {
                     const p = item.parsed;
                     const isCor = !!p.isCorrect;
                     const isExam = item.subject === 'EXAM_QUIZ';
@@ -5619,6 +5939,9 @@ async function insertStudyLog(subject, content, detail) {
                 <!-- 👀 학생 3명(아람·희진·친구) 최근 접속 & 풀이 현황 (아빠 전용) -->
                 ${generateStudentAccessCardHtml()}
 
+                <!-- 🪙 아람이 문제 풀이 적립금 요약 배너 (아빠 전용 · 첫 화면 즉시 노출) -->
+                ${generateDadAramPiggyBannerHtml()}
+
                 ${currentDadSubTab === 'life' ? `
                 <!-- ================= 탭 1: 출결 & 생활 & 공부 태도 & 과제 (날짜별 통합 기록) ================= -->
                 <!-- 🎯 아빠가 준 특별 미션 & 과제 카드 (아람이 화면) -->
@@ -5851,6 +6174,9 @@ async function insertStudyLog(subject, content, detail) {
                 ` : ''}
                 ` : `
                 <!-- ================= 탭 2: 퀴즈 리포트 & 보상 관리 ================= -->
+                <!-- 🪙 아람이 퀴즈 적립금 & 상세 내역 장부 (아빠 전용) -->
+                ${generateDadAramRewardLedgerHtml()}
+
                 <!-- 📊 아람이 퀴즈 풀이 & 오답 리포트 (아빠 화면) -->
                 ${generateQuizReportHtml()}
 
