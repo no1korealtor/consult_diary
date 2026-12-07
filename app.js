@@ -2558,6 +2558,7 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                         <div class="exam-wb-links">
                             <a href="english_workbook.html" target="_blank" rel="noopener" class="exam-wb-link eng">📘 영어 7·8과</a>
                             <a href="math_workbook.html" target="_blank" rel="noopener" class="exam-wb-link math">📐 수학 닮음·확률</a>
+                            <a href="hanmun_final_workbook.html" target="_blank" rel="noopener" class="exam-wb-link hanmun">📜 한문 15~18·23과</a>
                         </div>
                     </div>
                     ${scheduleDetailHtml}
@@ -5477,6 +5478,7 @@ async function insertStudyLog(subject, content, detail) {
                             <div class="exam-wb-links">
                                 <a href="english_workbook.html" target="_blank" rel="noopener" class="exam-wb-link eng">📘 영어 워크북</a>
                                 <a href="math_workbook.html" target="_blank" rel="noopener" class="exam-wb-link math">📐 수학 워크북</a>
+                                <a href="hanmun_final_workbook.html" target="_blank" rel="noopener" class="exam-wb-link hanmun">📜 한문 워크북</a>
                             </div>
                         </div>
                     ` : ''}
