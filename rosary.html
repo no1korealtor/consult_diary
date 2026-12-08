@@ -1688,7 +1688,12 @@
             <button type="button" id="btnSettingsOpenDonation" class="action-pill-btn gold" style="height: 32px; font-size: 0.78rem; padding: 0 12px;">응원하기</button>
           </div>
 
-          <div style="margin-top: 14px;">
+          <!-- 앱 버전 및 스토어 채널 정보 -->
+          <div id="settingsAppVersionRow" style="margin-top: 10px; text-align: center; font-size: 0.74rem; color: var(--text-muted); opacity: 0.85;">
+            거룩한 묵주기도 · 웹 버전
+          </div>
+
+          <div style="margin-top: 10px;">
             <button type="button" onclick="directCloseSettings();" class="action-pill-btn" style="width: 100%; height: 42px; font-size: 0.9rem;">
               닫기
             </button>
@@ -4064,7 +4069,8 @@ class RosaryApp {
     };
 
     this.deferredInstallPrompt = null;
-    this.isAndroidNativeApp = Boolean(window.AndroidSpeech || window.AndroidTts);
+    this.isAndroidNativeApp = Boolean(window.AndroidAppInfo || window.AndroidSpeech || window.AndroidTts);
+    this.nativeAppInfo = this.readNativeAppInfo();
     this.isStandalone = this.isAndroidNativeApp || (typeof window.matchMedia === "function" && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
     this.currentView = "intro";
     this.currentHistoryTab = "dm";
@@ -4098,6 +4104,7 @@ class RosaryApp {
     this.renderMysteryOptions();
     this.renderDecadeProgressPills();
     this.renderHistoryContent();
+    this.renderAppVersionInfo();
     this.bindEvents();
     this.initInstallManager();
     this.setupPrayerSafetyGuards();
@@ -4110,6 +4117,35 @@ class RosaryApp {
     this.updateDecadePillsState();
     this.updateButtonsState();
     this.switchView("intro");
+  }
+
+  readNativeAppInfo() {
+    try {
+      if (window.AndroidAppInfo) {
+        return {
+          versionName: typeof window.AndroidAppInfo.getVersionName === "function" ? window.AndroidAppInfo.getVersionName() : "",
+          versionCode: typeof window.AndroidAppInfo.getVersionCode === "function" ? window.AndroidAppInfo.getVersionCode() : 0,
+          storeChannel: typeof window.AndroidAppInfo.getStoreChannel === "function" ? window.AndroidAppInfo.getStoreChannel() : "android",
+          storeLabel: typeof window.AndroidAppInfo.getStoreLabel === "function" ? window.AndroidAppInfo.getStoreLabel() : "Android"
+        };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  renderAppVersionInfo() {
+    const el = document.getElementById("settingsAppVersionRow");
+    if (!el) return;
+    const info = this.nativeAppInfo;
+    if (info && info.versionName) {
+      const codeTxt = info.versionCode ? ` (${info.versionCode})` : "";
+      const storeTxt = info.storeLabel ? ` · ${info.storeLabel}` : "";
+      el.textContent = `거룩한 묵주기도 · v${info.versionName}${codeTxt}${storeTxt}`;
+    } else if (this.isAndroidNativeApp) {
+      el.textContent = "거룩한 묵주기도 · Android 앱";
+    } else {
+      el.textContent = "거룩한 묵주기도 · 웹 버전";
+    }
   }
 
   // ==========================================
@@ -8777,7 +8813,7 @@ showCrucifixKissOverlay(onComplete) {
     this.syncDriveControlButtons();
     this.requestDriveWakeLock();
 
-    // 원스토어 안드로이드 앱(v1.2.0+) 진입 시 마이크 권한 즉시 체크
+    // 안드로이드 앱(Google Play / ONE store 공통, v1.2.0+) 진입 시 마이크 권한 즉시 체크
     if (window.AndroidSpeech && typeof window.AndroidSpeech.hasPermission === "function") {
       try {
         const granted = !!window.AndroidSpeech.hasPermission();
@@ -9247,7 +9283,7 @@ showCrucifixKissOverlay(onComplete) {
 
     const estMs = Math.max(4500, Math.min(45000, script.length * 145 + 3500));
 
-    // 1순위: 원스토어 안드로이드 앱 네이티브 TTS 브릿지 (LG V50 등 모든 기종 100% 또렷한 음성)
+    // 1순위: 안드로이드 앱 네이티브 TTS 브릿지 (Google Play / ONE store 공통)
     if (hasNativeTts) {
       try {
         window.__onAndroidTtsDone = (sid) => {
@@ -9295,7 +9331,7 @@ showCrucifixKissOverlay(onComplete) {
       this.driveRestartTimer = null;
     }
 
-    // 1순위: 원스토어 안드로이드 앱 네이티브 SpeechRecognizer 브릿지 (LG V50 등 WebView 완벽 지원)
+    // 1순위: 안드로이드 앱 네이티브 SpeechRecognizer 브릿지 (Google Play / ONE store 공통)
     if (window.AndroidSpeech && typeof window.AndroidSpeech.start === "function") {
       if (this.driveMicDenied) return;
       const lang = this.settings.lang === "en" ? "en-US" : "ko-KR";
@@ -9461,7 +9497,7 @@ showCrucifixKissOverlay(onComplete) {
                 this.updateDriveVoiceUI(
                   "idle",
                   "마이크 권한이 차단되어 있습니다",
-                  "원스토어 앱은 최신 버전 업데이트 후 허용하거나 화면 터치로 진행해 주세요"
+                  "앱을 최신 버전으로 업데이트 후 허용하거나 화면 터치로 진행해 주세요"
                 );
               });
             return;
@@ -9471,7 +9507,7 @@ showCrucifixKissOverlay(onComplete) {
           this.updateDriveVoiceUI(
             "idle",
             "마이크 권한이 차단되어 있습니다",
-            "원스토어 앱은 최신 버전 업데이트 후 허용하거나 화면 터치로 진행해 주세요"
+            "앱을 최신 버전으로 업데이트 후 허용하거나 화면 터치로 진행해 주세요"
           );
         }
       };
