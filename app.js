@@ -302,6 +302,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             quizBankState.totalAnswered = savedQuizState.totalAnswered || 0;
             quizBankState.currentPoints = savedQuizState.currentPoints || 0;
             quizBankState.rewardedExamIds = Array.isArray(savedQuizState.rewardedExamIds) ? savedQuizState.rewardedExamIds : [];
+            quizBankState.completedWorkbookIds = Array.isArray(savedQuizState.completedWorkbookIds) ? savedQuizState.completedWorkbookIds : [];
+            quizBankState.workbookCompletedDates = (savedQuizState.workbookCompletedDates && typeof savedQuizState.workbookCompletedDates === 'object') ? savedQuizState.workbookCompletedDates : {};
             if (savedQuizState.todayDate === todayStr) {
                 quizBankState.todayAnswered = savedQuizState.todayAnswered || 0;
             } else {
@@ -592,6 +594,8 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     todayAnswered: quizBankState.todayAnswered || 0,
                     todayDate: quizBankState.todayDate || getLocalDateStr(new Date()),
                     rewardedExamIds: Array.isArray(quizBankState.rewardedExamIds) ? quizBankState.rewardedExamIds : [],
+                    completedWorkbookIds: Array.isArray(quizBankState.completedWorkbookIds) ? quizBankState.completedWorkbookIds : [],
+                    workbookCompletedDates: (quizBankState.workbookCompletedDates && typeof quizBankState.workbookCompletedDates === 'object') ? quizBankState.workbookCompletedDates : {},
                     updatedAt: new Date().toISOString()
                 });
                 const { data: existing } = await supabaseClient
@@ -635,24 +639,35 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                 const remote = typeof data[0].meaning === 'string' ? JSON.parse(data[0].meaning) : data[0].meaning;
                 if (!remote) return false;
 
-                // 보상 완료된 기말고사 문제 ID는 로컬+클라우드 합집합으로 안전하게 유지
+                // 보상 완료된 기말고사 문제 ID & 워크북 정복 목록은 로컬+클라우드 합집합으로 안전하게 유지
                 const localIds = Array.isArray(quizBankState.rewardedExamIds) ? quizBankState.rewardedExamIds : [];
                 const remoteIds = Array.isArray(remote.rewardedExamIds) ? remote.rewardedExamIds : [];
                 const mergedIds = Array.from(new Set([...localIds, ...remoteIds]));
+
+                const localWbIds = Array.isArray(quizBankState.completedWorkbookIds) ? quizBankState.completedWorkbookIds : [];
+                const remoteWbIds = Array.isArray(remote.completedWorkbookIds) ? remote.completedWorkbookIds : [];
+                const mergedWbIds = Array.from(new Set([...localWbIds, ...remoteWbIds]));
+
+                const mergedWbDates = {
+                    ...(remote.workbookCompletedDates && typeof remote.workbookCompletedDates === 'object' ? remote.workbookCompletedDates : {}),
+                    ...(quizBankState.workbookCompletedDates && typeof quizBankState.workbookCompletedDates === 'object' ? quizBankState.workbookCompletedDates : {})
+                };
 
                 const localTotal = quizBankState.totalAnswered || 0;
                 const remoteTotal = remote.totalAnswered || 0;
                 const todayStr = getLocalDateStr(new Date());
 
-                if (remoteTotal > localTotal || (remoteTotal === localTotal && (remote.currentPoints || 0) > (quizBankState.currentPoints || 0))) {
-                    quizBankState.totalAnswered = remoteTotal;
-                    quizBankState.currentPoints = remote.currentPoints || 0;
+                if (remoteTotal > localTotal || (remoteTotal === localTotal && (remote.currentPoints || 0) > (quizBankState.currentPoints || 0)) || mergedWbIds.length > localWbIds.length) {
+                    quizBankState.totalAnswered = Math.max(localTotal, remoteTotal);
+                    quizBankState.currentPoints = Math.max(quizBankState.currentPoints || 0, remote.currentPoints || 0);
                     if (remote.todayDate === todayStr) {
                         quizBankState.todayAnswered = Math.max(quizBankState.todayAnswered || 0, remote.todayAnswered || 0);
                         quizBankState.todayDate = todayStr;
                     }
                 }
                 quizBankState.rewardedExamIds = mergedIds;
+                quizBankState.completedWorkbookIds = mergedWbIds;
+                quizBankState.workbookCompletedDates = mergedWbDates;
                 localStorage.setItem('studyQuizState_' + userNickname, JSON.stringify(quizBankState));
                 return true;
             } catch (e) {
@@ -1053,6 +1068,9 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                     hasReviewSynced = true;
                     if (changed && currentMainTab === 'exam' && examSubMode === 'practice' && !isExamAnswerSubmitted && selectedExamOption === null) {
                         currentExamDisplay = null;
+                    }
+                    if (changed && typeof invalidateDailyWorkbookPlanIfFresh === 'function') {
+                        invalidateDailyWorkbookPlanIfFresh();
                     }
                     if (changed && (currentMainTab === 'review' || currentMainTab === 'exam')) {
                         renderCard();
@@ -2139,7 +2157,10 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             }
             examSubMode = mode;
             examWrongDrillDone = false;
-            if (mode === 'analysis' || mode === 'd1' || (mode === 'mock' && mockExamState.phase !== 'running')) {
+            if (mode !== 'workbook') {
+                wbActiveTopicId = null;
+            }
+            if (mode === 'analysis' || mode === 'd1' || mode === 'workbook' || (mode === 'mock' && mockExamState.phase !== 'running')) {
                 stopExamTimer();
             } else if (mode === 'practice') {
                 examWrongDrillQueue = [];
@@ -2772,11 +2793,38 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
                         </div>
                     </div>
 
+                    <button type="button" class="exam-report-print-btn" onclick="printExamAnalysisReport(false)">
+                        🖨️ 📊 내 학습 데이터 정밀 분석표 (약점·사각지대) A4 1장 인쇄
+                    </button>
+
                     <button type="button" class="exam-drill-cta" onclick="startExamWrongDrill('전체', '')" ${needCount === 0 ? 'disabled' : ''}>
                         ${needCount > 0 ? `🔥 기말 틀린 문제 전체 집중 복습 (${needCount}문제)` : '🎉 지금 복습할 기말 오답이 없어요!'}
                     </button>
 
                     ${weakBoxHtml}
+
+                    ${(() => {
+                        const pool = (typeof EXAM_QUIZ_POOL !== 'undefined' && Array.isArray(EXAM_QUIZ_POOL)) ? EXAM_QUIZ_POOL : [];
+                        const recs = (typeof UniversalReviewManager !== 'undefined') ? UniversalReviewManager.loadRecords(userNickname || '아람') : {};
+                        const uMap = {};
+                        pool.forEach(q => {
+                            const k = q.subject + '|||' + q.unit;
+                            if (!uMap[k]) uMap[k] = { subject: q.subject, unit: q.unit, total: 0, attempted: 0 };
+                            uMap[k].total++;
+                            const r = recs[q.id];
+                            if (r && ((r.correctCount || 0) + (r.wrongCount || 0) > 0)) uMap[k].attempted++;
+                        });
+                        const blinds = Object.values(uMap).filter(u => u.attempted === 0 || (u.total >= 6 && u.attempted / u.total <= 0.15));
+                        if (blinds.length === 0) return '';
+                        const chips = blinds.map(b => `<span class="exam-blind-chip"><strong>[${escapeHtml(b.subject)}]</strong> ${escapeHtml(b.unit)} (${b.attempted}/${b.total})</span>`).join('');
+                        return `
+                            <div class="exam-blind-box">
+                                <div class="exam-blind-title">🧭 아직 거의 안 푼 사각지대 단원 (${blinds.length}개)</div>
+                                <div class="exam-blind-desc">시험 전에 한 번도 안 풀고 들어가면 위험한 단원들이에요! <strong>[📓 오늘 2+1]</strong> 워크북으로 미리 격파해요.</div>
+                                <div class="exam-blind-chips">${chips}</div>
+                            </div>
+                        `;
+                    })()}
 
                     <div style="font:14px 'Jua',sans-serif; color:#475569; margin:4px 0 8px;">📊 전 6과목 성취도 & 진도 (국·영·수·과·역·한문)</div>
                     <div class="exam-subj-list">${subjCardsHtml}</div>
@@ -3193,6 +3241,1562 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             renderExamMath(container);
         }
 
+        // ===================================================
+        // 📓 오늘 꼭 알자! AI 학습 로그 분석 2+1 맞춤 워크북 엔진
+        // ===================================================
+        let wbActiveTopicId = null;
+        let wbSession = null;
+        let wbShowAllMap = false;
+        let wbMapSubjectFilter = '전체';
+
+        function getWorkbookDailyPlanStorageKey(user) {
+            const u = user || userNickname || '아람';
+            return `study_wb_daily_plan_${u}_${getLocalDateStr(new Date())}`;
+        }
+
+        function invalidateDailyWorkbookPlanIfFresh() {
+            try {
+                const key = getWorkbookDailyPlanStorageKey();
+                const raw = localStorage.getItem(key);
+                if (!raw) return;
+                const parsed = JSON.parse(raw);
+                // 동기화 전 빈 기록으로 생성된 오늘 추천이면 최신 Supabase 로그 기준으로 1회 자동 재계산
+                if (parsed && parsed.synced === false) {
+                    localStorage.removeItem(key);
+                }
+            } catch (e) {}
+        }
+
+        function getWorkbookTopicPool(topic) {
+            if (!topic || typeof EXAM_QUIZ_POOL === 'undefined' || !Array.isArray(EXAM_QUIZ_POOL)) return [];
+            if (Array.isArray(topic.quizIds) && topic.quizIds.length > 0) {
+                const idSet = new Set(topic.quizIds);
+                return EXAM_QUIZ_POOL.filter(q => idSet.has(q.id));
+            }
+            const unitSet = new Set(topic.units || []);
+            return EXAM_QUIZ_POOL.filter(q => q.subject === topic.subject && unitSet.has(q.unit));
+        }
+
+        function getWorkbookExamDayUrgency(examDay) {
+            const now = new Date();
+            const dStr = getLocalDateStr(now);
+            const hour = now.getHours();
+
+            // 2일차 직전 (12/14 오후 ~ 12/15 오전): 1일차(국어·과학) 종료, 2일차(역사·영어) 최우선
+            if ((dStr === '2026-12-14' && hour >= 11) || (dStr === '2026-12-15' && hour < 11)) {
+                if (examDay === 2) return 45;
+                if (examDay === 3) return 18;
+                return -60;
+            }
+            // 3일차 직전 (12/15 오후 ~ 12/16 오전): 1·2일차 종료, 3일차(수학·한문) 최우선
+            if ((dStr === '2026-12-15' && hour >= 11) || (dStr === '2026-12-16' && hour < 11)) {
+                if (examDay === 3) return 55;
+                return -70;
+            }
+            // 시험 전 (12/8 ~ 12/14 오전): 1일차(국어·과학) > 2일차(역사·영어) > 3일차(수학·한문)
+            if (examDay === 1) return 26;
+            if (examDay === 2) return 15;
+            return 7;
+        }
+
+        function analyzeWorkbookTopics() {
+            const topics = (typeof EXAM_WORKBOOK_TOPICS !== 'undefined' && Array.isArray(EXAM_WORKBOOK_TOPICS))
+                ? EXAM_WORKBOOK_TOPICS : [];
+            const activeUser = userNickname || '아람';
+            const records = (typeof UniversalReviewManager !== 'undefined')
+                ? UniversalReviewManager.loadRecords(activeUser)
+                : {};
+            const completedIds = Array.isArray(quizBankState.completedWorkbookIds) ? quizBankState.completedWorkbookIds : [];
+            const completedDates = (quizBankState.workbookCompletedDates && typeof quizBankState.workbookCompletedDates === 'object')
+                ? quizBankState.workbookCompletedDates : {};
+            const todayStr = getLocalDateStr(new Date());
+
+            return topics.map((topic, idx) => {
+                const qPool = getWorkbookTopicPool(topic);
+                let attempted = 0;
+                let correctAttempts = 0;
+                let wrongAttempts = 0;
+                let unsolvedWrongCount = 0;
+                let wrongQCount = 0;
+
+                qPool.forEach(q => {
+                    const rec = records[q.id];
+                    if (rec && ((rec.correctCount || 0) + (rec.wrongCount || 0) > 0)) {
+                        attempted++;
+                        correctAttempts += (rec.correctCount || 0);
+                        wrongAttempts += (rec.wrongCount || 0);
+                        if ((rec.wrongCount || 0) > 0) wrongQCount++;
+                        if (!rec.isCorrect) unsolvedWrongCount++;
+                    }
+                });
+
+                const total = qPool.length;
+                const totalTries = correctAttempts + wrongAttempts;
+                const accuracy = totalTries > 0 ? Math.round((correctAttempts / totalTries) * 100) : null;
+                const unseenRatio = total > 0 ? (total - attempted) / total : 0;
+                const urgency = getWorkbookExamDayUrgency(topic.examDay);
+                const isCompleted = completedIds.includes(topic.id);
+                const completedDate = completedDates[topic.id] || '';
+                const completedToday = isCompleted && completedDate === todayStr;
+
+                // 약점 격파 점수: 최근 미해결 오답 + 누적 오답 + 저정답률 + 시험 임박도
+                const weaknessScore =
+                    unsolvedWrongCount * 38 +
+                    wrongAttempts * 11 +
+                    (accuracy !== null ? (100 - accuracy) * 0.65 : 0) +
+                    urgency;
+
+                // 사각지대/임박 공략 점수: 미시도 비율 + 시험 임박도 + 오답 보정
+                const blindSpotScore =
+                    unseenRatio * 52 +
+                    urgency * 1.45 +
+                    unsolvedWrongCount * 22 +
+                    wrongAttempts * 4;
+
+                // 사람이 한눈에 이해할 AI 선정 근거 문구
+                let reasonBadge = '';
+                let reasonDetail = '';
+                if (wrongAttempts >= 5 || unsolvedWrongCount > 0) {
+                    reasonBadge = `💥 오답 ${wrongAttempts}회${accuracy !== null ? ` · 정답률 ${accuracy}%` : ''}`;
+                    reasonDetail = unsolvedWrongCount > 0
+                        ? `최근 틀린 미해결 문항(${unsolvedWrongCount}개) 포함 오답이 집중된 최우선 약점 단원이에요.`
+                        : `지금까지 오답 ${wrongAttempts}회가 누적되어 개념을 한 번 제대로 잡아야 해요.`;
+                } else if (attempted <= 1 && total > 0) {
+                    reasonBadge = `🧭 미시도 사각지대 (${attempted}/${total}문제)`;
+                    reasonDetail = `${topic.examDay}일차 시험 범위인데 아직 거의 안 풀어본 사각지대예요. 미리 정복해 두면 D-1이 편해져요!`;
+                } else if (wrongAttempts > 0) {
+                    reasonBadge = `⚡ 오답 ${wrongAttempts}회 · 진도 ${attempted}/${total}`;
+                    reasonDetail = `틀린 흔적이 남아 있는 단원이에요. 워크북 5분이면 완벽하게 굳힐 수 있어요.`;
+                } else {
+                    reasonBadge = `📘 ${topic.examDay}일차 핵심 (${attempted}/${total} 진행)`;
+                    reasonDetail = `시험 전 꼭 한 번 정리해 두면 든든한 출제 1순위 단원이에요.`;
+                }
+
+                return {
+                    topic,
+                    index: idx,
+                    total,
+                    attempted,
+                    correctAttempts,
+                    wrongAttempts,
+                    wrongQCount,
+                    unsolvedWrongCount,
+                    accuracy,
+                    unseenRatio,
+                    urgency,
+                    weaknessScore,
+                    blindSpotScore,
+                    isCompleted,
+                    completedDate,
+                    completedToday,
+                    reasonBadge,
+                    reasonDetail
+                };
+            });
+        }
+
+        function getDailyWorkbookPlan(forceRefresh = false) {
+            const analyzed = analyzeWorkbookTopics();
+            const byId = {};
+            analyzed.forEach(item => { byId[item.topic.id] = item; });
+
+            const key = getWorkbookDailyPlanStorageKey();
+            let pickedIds = null;
+
+            if (!forceRefresh) {
+                try {
+                    const raw = localStorage.getItem(key);
+                    if (raw) {
+                        const saved = JSON.parse(raw);
+                        if (saved && Array.isArray(saved.ids) && saved.ids.length >= 2 && saved.ids.every(id => byId[id])) {
+                            pickedIds = saved.ids;
+                        }
+                    }
+                } catch (e) {}
+            }
+
+            if (!pickedIds) {
+                // 어제 이전에 이미 정복한 주제는 제외하고, 미정복 + 오늘 정복한 주제 후보군에서 선정
+                let candidates = analyzed.filter(a => !a.isCompleted || a.completedToday);
+                if (candidates.length < 3) {
+                    candidates = [...analyzed];
+                }
+
+                // 🥇 필수 1 (약점 격파): 오답이 있는 단원 중 weaknessScore 최고 1위 (오답 없으면 전체 최고 점수)
+                const withWrongs = candidates.filter(c => c.wrongAttempts > 0 || c.unsolvedWrongCount > 0);
+                const slot1Pool = withWrongs.length > 0 ? withWrongs : candidates;
+                const slot1 = [...slot1Pool].sort((a, b) => b.weaknessScore - a.weaknessScore)[0];
+
+                // 🥈 필수 2 (사각지대/임박 공략): 1번과 다른 과목 중에서 blindSpotScore + 약점 가중 최고
+                const restAfter1 = candidates.filter(c => c.topic.id !== slot1.topic.id);
+                const diffSubj2 = restAfter1.filter(c => c.topic.subject !== slot1.topic.subject);
+                const slot2Pool = diffSubj2.length > 0 ? diffSubj2 : restAfter1;
+                const slot2 = [...slot2Pool].sort((a, b) => {
+                    const sa = a.blindSpotScore + a.weaknessScore * 0.42;
+                    const sb = b.blindSpotScore + b.weaknessScore * 0.42;
+                    return sb - sa;
+                })[0];
+
+                // ⭐ 보너스 +1 (탄력 도전): 1·2번과 다른 과목 우선, 종합 우선순위 1위
+                const usedIds = new Set([slot1?.topic.id, slot2?.topic.id].filter(Boolean));
+                const usedSubjs = new Set([slot1?.topic.subject, slot2?.topic.subject].filter(Boolean));
+                const restAfter2 = candidates.filter(c => !usedIds.has(c.topic.id));
+                const diffSubj3 = restAfter2.filter(c => !usedSubjs.has(c.topic.subject));
+                const slot3Pool = diffSubj3.length > 0 ? diffSubj3 : restAfter2;
+                const slot3 = [...slot3Pool].sort((a, b) => {
+                    const sa = Math.max(a.weaknessScore, a.blindSpotScore);
+                    const sb = Math.max(b.weaknessScore, b.blindSpotScore);
+                    return sb - sa;
+                })[0];
+
+                pickedIds = [slot1, slot2, slot3].filter(Boolean).map(x => x.topic.id);
+                try {
+                    localStorage.setItem(key, JSON.stringify({
+                        ids: pickedIds,
+                        synced: !!hasReviewSynced,
+                        createdAt: new Date().toISOString()
+                    }));
+                } catch (e) {}
+            }
+
+            const slots = pickedIds.map((id, idx) => {
+                const info = byId[id];
+                const roleLabel = idx === 0
+                    ? '🔥 필수 1 · 약점 격파'
+                    : (idx === 1 ? '🧭 필수 2 · 사각지대/임박' : '⭐ 보너스 +1 · 탄력 도전');
+                const roleType = idx < 2 ? 'required' : 'bonus';
+                return { ...info, slotIdx: idx, roleLabel, roleType };
+            });
+
+            const requiredSlots = slots.slice(0, 2);
+            const requiredDoneCount = requiredSlots.filter(s => s.isCompleted).length;
+            const bonusDone = slots[2] ? slots[2].isCompleted : false;
+            const totalConquered = analyzed.filter(a => a.isCompleted).length;
+            const totalTopics = analyzed.length;
+            const d1ReliefPct = totalTopics > 0 ? Math.round((totalConquered / totalTopics) * 100) : 0;
+
+            return {
+                slots,
+                analyzed,
+                requiredDoneCount,
+                bonusDone,
+                totalConquered,
+                totalTopics,
+                d1ReliefPct
+            };
+        }
+
+        function refreshDailyWorkbookPlan() {
+            getDailyWorkbookPlan(true);
+            renderCard();
+        }
+
+        function toggleWbAllMap() {
+            wbShowAllMap = !wbShowAllMap;
+            renderCard();
+        }
+
+        function setWbMapSubjectFilter(subj) {
+            wbMapSubjectFilter = subj;
+            wbShowAllMap = true;
+            renderCard();
+        }
+
+        function pickWorkbookCheckQuizzes(topic) {
+            const qPool = getWorkbookTopicPool(topic);
+            if (qPool.length === 0) return [];
+            const activeUser = userNickname || '아람';
+            const records = (typeof UniversalReviewManager !== 'undefined')
+                ? UniversalReviewManager.loadRecords(activeUser)
+                : {};
+
+            // 1순위: 틀린 적 있는 문제 (미해결 우선) → 2순위: 아직 안 푼 문제 → 3순위: 나머지
+            const ranked = qPool.map((q, idx) => {
+                const rec = records[q.id];
+                let score = 0;
+                if (rec) {
+                    if (!rec.isCorrect) score += 200;
+                    score += (rec.wrongCount || 0) * 40;
+                    if (rec.isCorrect && (rec.wrongCount || 0) === 0) score -= 50;
+                } else {
+                    score += 80; // 안 푼 새 문제 우선
+                }
+                return { q, score, idx };
+            }).sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+
+            return ranked.slice(0, 2).map(item => createExamDisplayItem(item.q, false, '', true));
+        }
+
+        function openWorkbookTopic(topicId) {
+            const topics = (typeof EXAM_WORKBOOK_TOPICS !== 'undefined') ? EXAM_WORKBOOK_TOPICS : [];
+            const topic = topics.find(t => t.id === topicId);
+            if (!topic) return;
+            wbActiveTopicId = topicId;
+            wbSession = {
+                topicId: topic.id,
+                step: 1, // 1:개념, 2:빈칸, 3:OX, 4:실전2문제, 5:정복완료
+                blanksFilled: {},
+                blankWrong: {},
+                oxAnswered: {},
+                checkItems: pickWorkbookCheckQuizzes(topic),
+                checkSelected: {},
+                checkPassed: {},
+                checkLogged: {},
+                rewardWon: 0,
+                rewardStatus: 'none'
+            };
+            renderCard();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function closeWorkbookTopic() {
+            wbActiveTopicId = null;
+            wbSession = null;
+            renderCard();
+        }
+
+        function goWorkbookStep(stepNum) {
+            if (!wbSession) return;
+            wbSession.step = stepNum;
+            renderCard();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function selectWbBlankChoice(blankIdx, choiceText) {
+            if (!wbSession || wbSession.blanksFilled[blankIdx]) return;
+            const topic = EXAM_WORKBOOK_TOPICS.find(t => t.id === wbSession.topicId);
+            if (!topic || !topic.blanks[blankIdx]) return;
+            const blank = topic.blanks[blankIdx];
+            if (choiceText === blank.answer) {
+                wbSession.blanksFilled[blankIdx] = choiceText;
+                delete wbSession.blankWrong[blankIdx];
+            } else {
+                wbSession.blankWrong[blankIdx] = choiceText;
+            }
+            renderCard();
+        }
+
+        function answerWbOx(oxIdx, choice) {
+            if (!wbSession || wbSession.oxAnswered[oxIdx]) return;
+            const topic = EXAM_WORKBOOK_TOPICS.find(t => t.id === wbSession.topicId);
+            if (!topic || !topic.oxList[oxIdx]) return;
+            const ox = topic.oxList[oxIdx];
+            wbSession.oxAnswered[oxIdx] = {
+                chosen: choice,
+                isCorrect: choice === ox.answer
+            };
+            renderCard();
+        }
+
+        async function selectWbCheckOption(qIdx, optIdx) {
+            if (!wbSession || !wbSession.checkItems[qIdx]) return;
+            if (wbSession.checkPassed[qIdx]) return;
+
+            const disp = wbSession.checkItems[qIdx];
+            const quiz = disp.quiz;
+            const isCorrect = (optIdx === disp.answer);
+            wbSession.checkSelected[qIdx] = optIdx;
+            if (isCorrect) {
+                wbSession.checkPassed[qIdx] = true;
+            }
+
+            // 최초 선택 1회만 UniversalReviewManager & study_logs에 기록해 실제 약점 분석도 실시간 갱신!
+            if (!wbSession.checkLogged[qIdx]) {
+                wbSession.checkLogged[qIdx] = true;
+                const chosenText = disp.options[optIdx] || '';
+                const answerText = disp.options[disp.answer] || '';
+
+                if (typeof UniversalReviewManager !== 'undefined') {
+                    UniversalReviewManager.recordAttempt({
+                        id: quiz.id,
+                        quizType: 'EXAM',
+                        subject: quiz.subject,
+                        unit: quiz.unit,
+                        category: quiz.category,
+                        question: quiz.question,
+                        options: quiz.options,
+                        answer: quiz.answer,
+                        explanation: quiz.explanation,
+                        chosen: chosenText,
+                        isCorrect: isCorrect,
+                        user: userNickname || '아람'
+                    });
+                }
+
+                try {
+                    const logDetail = JSON.stringify({
+                        quizType: 'EXAM',
+                        source: 'WORKBOOK_CHECK',
+                        questionId: quiz.id,
+                        subject: quiz.subject,
+                        unit: quiz.unit,
+                        category: quiz.category,
+                        question: quiz.question,
+                        chosen: chosenText,
+                        answer: answerText,
+                        isCorrect: isCorrect,
+                        explanation: quiz.explanation
+                    });
+                    await supabaseClient.from('study_logs').insert([{
+                        subject: 'EXAM_QUIZ',
+                        word: `[워크북:${quiz.subject}] ${(quiz.question || '').substring(0, 42)}`,
+                        detail: logDetail,
+                        creator: userNickname || '아람'
+                    }]);
+                } catch (e) {
+                    console.error('[selectWbCheckOption log error]', e);
+                }
+            }
+
+            renderCard();
+        }
+
+        async function completeWorkbookTopic() {
+            if (!wbSession) return;
+            const topic = EXAM_WORKBOOK_TOPICS.find(t => t.id === wbSession.topicId);
+            if (!topic) return;
+
+            if (!Array.isArray(quizBankState.completedWorkbookIds)) {
+                quizBankState.completedWorkbookIds = [];
+            }
+            if (!quizBankState.workbookCompletedDates || typeof quizBankState.workbookCompletedDates !== 'object') {
+                quizBankState.workbookCompletedDates = {};
+            }
+
+            const alreadyConquered = quizBankState.completedWorkbookIds.includes(topic.id);
+            const todayStr = getLocalDateStr(new Date());
+
+            if (!alreadyConquered) {
+                quizBankState.completedWorkbookIds.push(topic.id);
+                quizBankState.workbookCompletedDates[topic.id] = todayStr;
+
+                if (isExamRewardEnabled()) {
+                    quizBankState.currentPoints = (quizBankState.currentPoints || 0) + 100;
+                    dailyProgress += 2;
+                    wbSession.rewardWon = 100;
+                    if (quizBankState.currentPoints >= 2000) {
+                        await grantQuizRewardCoupon();
+                        quizBankState.currentPoints = Math.max(0, quizBankState.currentPoints - 2000);
+                        wbSession.rewardStatus = 'coupon';
+                    } else {
+                        wbSession.rewardStatus = 'earned';
+                    }
+                } else {
+                    wbSession.rewardStatus = 'done_no_reward';
+                }
+                saveStats();
+
+                // 클라우드 기록은 비동기 백그라운드로 저장 (축하 화면 즉시 표시!)
+                supabaseClient.from('study_logs').insert([{
+                    subject: 'WORKBOOK_DONE',
+                    word: `[워크북 정복] ${topic.subject} · ${topic.title}`,
+                    detail: JSON.stringify({
+                        topicId: topic.id,
+                        subject: topic.subject,
+                        title: topic.title,
+                        date: todayStr,
+                        rewardWon: wbSession.rewardWon
+                    }),
+                    creator: userNickname || '아람'
+                }]).then(() => {}).catch(e => {
+                    console.error('[completeWorkbookTopic log error]', e);
+                });
+            } else {
+                wbSession.rewardStatus = 'already_conquered';
+            }
+
+            wbSession.step = 5;
+            renderCard();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+
+            if (typeof confetti === 'function') {
+                confetti({
+                    particleCount: 120,
+                    spread: 75,
+                    origin: { y: 0.6 },
+                    colors: ['#10b981', '#fbbf24', '#8b5cf6', '#38bdf8', '#f472b6']
+                });
+            }
+        }
+
+        function printDailyWorkbook() {
+            const plan = getDailyWorkbookPlan(false);
+            const studentLabel = userNickname || '아람';
+            const todayStr = getLocalDateStr(new Date());
+
+            const topicsHtml = plan.slots.map((slot, sIdx) => {
+                const t = slot.topic;
+                const conceptsHtml = t.concepts.map(c => `
+                    <div class="c-box">
+                        <div class="c-head">${c.heading}</div>
+                        <ul>${c.points.map(p => `<li>${p}</li>`).join('')}</ul>
+                    </div>
+                `).join('');
+
+                const blanksHtml = t.blanks.map((b, i) => `
+                    <div class="q-line"><strong>${i + 1}.</strong> ${escapeHtml(b.sentence).replace('___', '<span class="blank-line">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span>')} <span class="choices">[보기: ${b.choices.map(escapeHtml).join(' / ')}]</span></div>
+                `).join('');
+
+                const oxHtml = t.oxList.map((o, i) => `
+                    <div class="q-line"><strong>${i + 1}.</strong> ${escapeHtml(o.statement)} <span class="ox-mark">( &nbsp;O &nbsp;/&nbsp; X&nbsp; )</span></div>
+                `).join('');
+
+                return `
+                    <div class="topic-sheet">
+                        <div class="topic-head ${slot.roleType}">
+                            <div>
+                                <span class="role-pill">${escapeHtml(slot.roleLabel)}</span>
+                                <span class="reason-pill">${escapeHtml(slot.reasonBadge)}</span>
+                                <h2>${t.icon} [${escapeHtml(t.subject)}] ${escapeHtml(t.title)}</h2>
+                            </div>
+                            <div class="stamp-box">정복 도장<br>☐</div>
+                        </div>
+                        <div class="sec-title">1️⃣ 30초 핵심 개념</div>
+                        <div class="c-grid">${conceptsHtml}</div>
+                        <div class="sec-title">2️⃣ 손으로 빈칸 채우기</div>
+                        <div class="q-box">${blanksHtml}</div>
+                        <div class="sec-title">3️⃣ 시험 단골 함정 OX</div>
+                        <div class="q-box">${oxHtml}</div>
+                    </div>
+                `;
+            }).join('');
+
+            const answersHtml = plan.slots.map((slot, sIdx) => {
+                const t = slot.topic;
+                const bAns = t.blanks.map((b, i) => `${i + 1}) ${b.answer}`).join(' · ');
+                const oAns = t.oxList.map((o, i) => `${i + 1}) ${o.answer}`).join(' · ');
+                return `<div><strong>[${sIdx + 1}. ${escapeHtml(t.subject)} - ${escapeHtml(t.title)}]</strong> 빈칸: ${escapeHtml(bAns)} | OX: ${escapeHtml(oAns)}</div>`;
+            }).join('');
+
+            const win = window.open('', '_blank', 'width=920,height=1080');
+            if (!win) {
+                alert('팝업이 차단되어 있습니다. 브라우저 팝업 허용 후 다시 눌러 주세요!');
+                return;
+            }
+            win.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>오늘 꼭 알자! 2+1 맞춤 워크북 (${todayStr})</title>
+            <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+            <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"><\/script>
+            <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false});"><\/script>
+            <style>
+                @page { size: A4 portrait; margin: 10mm; }
+                * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; margin: 0; padding: 14px; color: #1e293b; background: #f1f5f9; font-size: 9pt; line-height: 1.5; }
+                .bar { max-width: 210mm; margin: 0 auto 10px; background: #0f766e; color: #fff; padding: 9px 14px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; }
+                .bar button { background: #fbbf24; color: #1e293b; border: none; padding: 7px 14px; border-radius: 7px; font-weight: 800; cursor: pointer; }
+                .sheet { max-width: 210mm; margin: 0 auto; background: #fff; padding: 10mm 11mm; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.1); }
+                .hero { background: linear-gradient(135deg, #0f766e, #0d9488); color: #fff; padding: 10px 14px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+                .hero h1 { margin: 0; font-size: 13.5pt; }
+                .hero .sub { font-size: 8.3pt; opacity: .94; margin-top: 2px; }
+                .topic-sheet { border: 1.4px solid #cbd5e1; border-radius: 9px; padding: 9px 11px; margin-bottom: 10px; break-inside: avoid; }
+                .topic-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1.8px solid #0d9488; padding-bottom: 6px; margin-bottom: 7px; }
+                .topic-head.bonus { border-bottom-color: #7c3aed; }
+                .topic-head h2 { margin: 4px 0 0; font-size: 10.8pt; color: #0f172a; }
+                .role-pill { display: inline-block; background: #ccfbf1; color: #0f766e; font-size: 7.5pt; font-weight: 800; padding: 1px 6px; border-radius: 4px; margin-right: 4px; }
+                .topic-head.bonus .role-pill { background: #ede9fe; color: #6d28d9; }
+                .reason-pill { display: inline-block; background: #fff7ed; color: #c2410c; font-size: 7.5pt; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
+                .stamp-box { border: 1.4px dashed #94a3b8; border-radius: 6px; padding: 4px 8px; text-align: center; font-size: 7.5pt; color: #64748b; flex-shrink: 0; }
+                .sec-title { font-size: 8.6pt; font-weight: 800; color: #0f766e; margin: 6px 0 4px; }
+                .c-grid { display: grid; grid-template-columns: 1fr; gap: 4px; }
+                .c-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 8px; }
+                .c-head { font-weight: 800; font-size: 8.4pt; color: #1e293b; margin-bottom: 2px; }
+                .c-box ul { margin: 0; padding-left: 16px; font-size: 8.1pt; }
+                .c-box li { margin-bottom: 1px; }
+                .q-box { background: #fff; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 6px 8px; }
+                .q-line { font-size: 8.3pt; margin-bottom: 4px; }
+                .q-line:last-child { margin-bottom: 0; }
+                .blank-line { display: inline-block; border-bottom: 1.4px solid #0f766e; min-width: 56px; }
+                .choices { color: #64748b; font-size: 7.6pt; margin-left: 4px; }
+                .ox-mark { float: right; font-weight: 800; color: #0f766e; }
+                .ans-box { margin-top: 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 7px; padding: 7px 9px; font-size: 7.8pt; color: #475569; line-height: 1.55; }
+                @media print { body { background: #fff; padding: 0; } .bar { display: none; } .sheet { box-shadow: none; padding: 0; max-width: none; } }
+            </style></head><body>
+            <div class="bar"><span>📓 오늘 꼭 알자! AI 맞춤 2+1 워크북 (${escapeHtml(studentLabel)} · ${todayStr})</span><button onclick="window.print()">🖨️ A4 인쇄 / PDF 저장</button></div>
+            <div class="sheet">
+                <div class="hero">
+                    <div>
+                        <h1>📓 오늘 꼭 알자! 2+1 맞춤 워크북 (${todayStr})</h1>
+                        <div class="sub">${escapeHtml(studentLabel)}의 실제 오답·진도 기록을 AI가 분석해 선정 · 전체 16대 핵심 중 ${plan.totalConquered}개 정복 완료!</div>
+                    </div>
+                    <div style="font-weight:800; font-size:9pt; background:rgba(255,255,255,.2); padding:4px 10px; border-radius:999px;">필수 2 + 보너스 1</div>
+                </div>
+                ${topicsHtml}
+                <div class="ans-box"><strong>🔑 빠른 정답 확인</strong>${answersHtml}</div>
+            </div></body></html>`);
+            win.document.close();
+        }
+
+        // ===================================================
+        // 📊 전 과목 학습 데이터 정밀 분석 리포트 & A4 1장 인쇄 엔진
+        // ===================================================
+        function buildFullExamReportFromRecords(studentName, qStats, dateCounts = {}, totalLogs = 0, wbDoneIds = []) {
+            const pool = (typeof EXAM_QUIZ_POOL !== 'undefined' && Array.isArray(EXAM_QUIZ_POOL)) ? EXAM_QUIZ_POOL : [];
+            const subjectOrder = ['국어', '과학', '역사', '영어', '수학', '한문'];
+            const subjectDayMap = { '국어': '1일차(12/14)', '과학': '1일차(12/14)', '역사': '2일차(12/15)', '영어': '2일차(12/15)', '수학': '3일차(12/16)', '한문': '3일차(12/16)' };
+            const subjectIconMap = { '국어': '📖', '과학': '🔬', '역사': '📜', '영어': '🔤', '수학': '📐', '한문': '漢' };
+
+            const subjMap = {};
+            const unitMap = {};
+            const catWrongMap = {};
+
+            let overallAttempted = 0;
+            let overallCorrect = 0;
+            let overallWrong = 0;
+            let overallUnsolved = 0;
+
+            pool.forEach(q => {
+                if (!subjMap[q.subject]) {
+                    subjMap[q.subject] = {
+                        subject: q.subject,
+                        icon: subjectIconMap[q.subject] || '📘',
+                        examDayLabel: subjectDayMap[q.subject] || '',
+                        total: 0,
+                        attempted: 0,
+                        correctTotal: 0,
+                        wrongTotal: 0,
+                        wrongQs: 0,
+                        stillWrong: 0,
+                        suspectTotal: 0,
+                        units: [],
+                        catWrongs: {}
+                    };
+                }
+                const sm = subjMap[q.subject];
+                sm.total++;
+
+                const uKey = `${q.subject}|||${q.unit}`;
+                if (!unitMap[uKey]) {
+                    unitMap[uKey] = {
+                        subject: q.subject,
+                        unit: q.unit,
+                        total: 0,
+                        attempted: 0,
+                        correctTotal: 0,
+                        wrongTotal: 0,
+                        stillWrong: 0,
+                        catWrongs: {}
+                    };
+                }
+                const um = unitMap[uKey];
+                um.total++;
+
+                const st = qStats[q.id];
+                if (st && ((st.correct || 0) + (st.wrong || 0) > 0)) {
+                    overallAttempted++;
+                    overallCorrect += (st.correct || 0);
+                    overallWrong += (st.wrong || 0);
+
+                    sm.attempted++;
+                    sm.correctTotal += (st.correct || 0);
+                    sm.wrongTotal += (st.wrong || 0);
+                    sm.suspectTotal += (st.suspect || 0);
+
+                    um.attempted++;
+                    um.correctTotal += (st.correct || 0);
+                    um.wrongTotal += (st.wrong || 0);
+
+                    if ((st.wrong || 0) > 0) {
+                        sm.wrongQs++;
+                        const cat = q.category || q.unit;
+                        sm.catWrongs[cat] = (sm.catWrongs[cat] || 0) + st.wrong;
+                        um.catWrongs[cat] = (um.catWrongs[cat] || 0) + st.wrong;
+                        const ck = `${q.subject} · ${cat}`;
+                        if (!catWrongMap[ck]) {
+                            catWrongMap[ck] = { subject: q.subject, unit: q.unit, category: cat, wrong: 0, stillWrong: false };
+                        }
+                        catWrongMap[ck].wrong += st.wrong;
+                        if (!st.lastCorrect) catWrongMap[ck].stillWrong = true;
+                    }
+                    if (!st.lastCorrect) {
+                        overallUnsolved++;
+                        sm.stillWrong++;
+                        um.stillWrong++;
+                    }
+                }
+            });
+
+            // 단원을 과목에 붙이고 취약 단원 + 미시도 사각지대 단원 정리
+            const allBlindUnits = [];
+            Object.values(unitMap).forEach(u => {
+                const tries = u.correctTotal + u.wrongTotal;
+                u.accuracy = tries > 0 ? Math.round((u.correctTotal / tries) * 100) : null;
+                u.unseenCount = u.total - u.attempted;
+                u.isBlindSpot = (u.attempted === 0 || (u.total >= 6 && u.attempted / u.total <= 0.15));
+                if (subjMap[u.subject]) {
+                    subjMap[u.subject].units.push(u);
+                }
+                if (u.isBlindSpot) {
+                    allBlindUnits.push(u);
+                }
+            });
+
+            const subjects = subjectOrder
+                .filter(s => subjMap[s])
+                .concat(Object.keys(subjMap).filter(s => !subjectOrder.includes(s)))
+                .map(s => {
+                    const sm = subjMap[s];
+                    const tries = sm.correctTotal + sm.wrongTotal;
+                    const accuracy = tries > 0 ? Math.round((sm.correctTotal / tries) * 100) : null;
+                    const coverage = sm.total > 0 ? Math.round((sm.attempted / sm.total) * 100) : 0;
+
+                    const topWeakUnits = [...sm.units]
+                        .filter(u => u.wrongTotal > 0)
+                        .sort((a, b) => (b.stillWrong * 10 + b.wrongTotal) - (a.stillWrong * 10 + a.wrongTotal));
+
+                    const topCats = Object.entries(sm.catWrongs)
+                        .sort((a, b) => b[1] - a[1])
+                        .slice(0, 3)
+                        .map(([cat, cnt]) => ({ cat, cnt }));
+
+                    const blindUnits = sm.units
+                        .filter(u => u.isBlindSpot)
+                        .sort((a, b) => b.total - a.total);
+
+                    return {
+                        ...sm,
+                        tries,
+                        accuracy,
+                        coverage,
+                        topWeakUnits,
+                        topCats,
+                        blindUnits
+                    };
+                });
+
+            // 최저/최고 정답률 표시용 계산
+            const withAcc = subjects.filter(s => s.accuracy !== null);
+            const minAcc = withAcc.length > 0 ? Math.min(...withAcc.map(s => s.accuracy)) : null;
+            const maxAcc = withAcc.length > 0 ? Math.max(...withAcc.map(s => s.accuracy)) : null;
+            subjects.forEach(s => {
+                s.isLowestAcc = (minAcc !== null && s.accuracy === minAcc && minAcc < maxAcc);
+                s.isHighestAcc = (maxAcc !== null && s.accuracy === maxAcc && minAcc < maxAcc);
+            });
+
+            // 16대 워크북 기준 실시간 AI 2+1 추천 계산
+            const topics = (typeof EXAM_WORKBOOK_TOPICS !== 'undefined' && Array.isArray(EXAM_WORKBOOK_TOPICS))
+                ? EXAM_WORKBOOK_TOPICS : [];
+            const wbDoneSet = new Set(Array.isArray(wbDoneIds) ? wbDoneIds : []);
+            const analyzedTopics = topics.map(topic => {
+                const qPool = getWorkbookTopicPool(topic);
+                let attempted = 0, correct = 0, wrong = 0, unsolved = 0;
+                qPool.forEach(q => {
+                    const st = qStats[q.id];
+                    if (st && ((st.correct || 0) + (st.wrong || 0) > 0)) {
+                        attempted++;
+                        correct += (st.correct || 0);
+                        wrong += (st.wrong || 0);
+                        if (!st.lastCorrect) unsolved++;
+                    }
+                });
+                const total = qPool.length;
+                const tries = correct + wrong;
+                const accuracy = tries > 0 ? Math.round((correct / tries) * 100) : null;
+                const unseenRatio = total > 0 ? (total - attempted) / total : 0;
+                const urgency = getWorkbookExamDayUrgency(topic.examDay);
+                const isCompleted = wbDoneSet.has(topic.id);
+                const weaknessScore = unsolved * 38 + wrong * 11 + (accuracy !== null ? (100 - accuracy) * 0.65 : 0) + urgency;
+                const blindSpotScore = unseenRatio * 52 + urgency * 1.45 + unsolved * 22 + wrong * 4;
+                const badge = (wrong >= 5 || unsolved > 0)
+                    ? `💥 오답 ${wrong}회${accuracy !== null ? ` · 정답률 ${accuracy}%` : ''}${unsolved > 0 ? ' · 미해결' : ''}`
+                    : (attempted <= 1 && total > 0
+                        ? `🧭 미시도 사각지대 (${attempted}/${total})`
+                        : `📘 ${topic.examDay}일차 핵심 (진도 ${attempted}/${total})`);
+                return { topic, total, attempted, wrong, unsolved, accuracy, weaknessScore, blindSpotScore, isCompleted, badge };
+            });
+
+            let wbCand = analyzedTopics.filter(a => !a.isCompleted);
+            if (wbCand.length < 3) wbCand = [...analyzedTopics];
+            const withWr = wbCand.filter(c => c.wrong > 0 || c.unsolved > 0);
+            const s1 = [...(withWr.length > 0 ? withWr : wbCand)].sort((a, b) => b.weaknessScore - a.weaknessScore)[0];
+            const r1 = wbCand.filter(c => s1 && c.topic.id !== s1.topic.id);
+            const d2 = r1.filter(c => s1 && c.topic.subject !== s1.topic.subject);
+            const s2 = [...(d2.length > 0 ? d2 : r1)].sort((a, b) => (b.blindSpotScore + b.weaknessScore * 0.42) - (a.blindSpotScore + a.weaknessScore * 0.42))[0];
+            const uIds = new Set([s1?.topic.id, s2?.topic.id].filter(Boolean));
+            const uSubj = new Set([s1?.topic.subject, s2?.topic.subject].filter(Boolean));
+            const r2 = wbCand.filter(c => !uIds.has(c.topic.id));
+            const d3 = r2.filter(c => !uSubj.has(c.topic.subject));
+            const s3 = [...(d3.length > 0 ? d3 : r2)].sort((a, b) => Math.max(b.weaknessScore, b.blindSpotScore) - Math.max(a.weaknessScore, a.blindSpotScore))[0];
+
+            const recommendedSlots = [s1, s2, s3].filter(Boolean).map((item, idx) => ({
+                ...item,
+                roleLabel: idx === 0 ? '🔥 필수 1 · 약점 격파' : (idx === 1 ? '🧭 필수 2 · 사각지대/임박' : '⭐ 보너스 +1 · 탄력 도전'),
+                roleType: idx < 2 ? 'required' : 'bonus'
+            }));
+
+            const topWrongCategories = Object.values(catWrongMap)
+                .sort((a, b) => (b.wrong - a.wrong) || (b.stillWrong ? 1 : 0) - (a.stillWrong ? 1 : 0))
+                .slice(0, 8);
+
+            const dailyActivity = Object.entries(dateCounts)
+                .sort((a, b) => a[0].localeCompare(b[0]))
+                .slice(-7)
+                .map(([date, count]) => ({ date, count }));
+
+            const overallTries = overallCorrect + overallWrong;
+            const overallAccuracy = overallTries > 0 ? Math.round((overallCorrect / overallTries) * 100) : null;
+            const overallCoverage = pool.length > 0 ? Math.round((overallAttempted / pool.length) * 100) : 0;
+
+            return {
+                studentName,
+                generatedAt: getLocalDateStr(new Date()),
+                ddayText: getExamDdayText(),
+                totalPool: pool.length,
+                totalLogs: totalLogs || overallTries,
+                overallAttempted,
+                overallCoverage,
+                overallCorrect,
+                overallWrong,
+                overallAccuracy,
+                overallUnsolved,
+                wbConquered: wbDoneSet.size,
+                wbTotal: topics.length,
+                subjects,
+                allBlindUnits: allBlindUnits.sort((a, b) => {
+                    const orderA = subjectOrder.indexOf(a.subject);
+                    const orderB = subjectOrder.indexOf(b.subject);
+                    if (orderA !== orderB) return orderA - orderB;
+                    return b.total - a.total;
+                }),
+                topWrongCategories,
+                recommendedSlots,
+                dailyActivity
+            };
+        }
+
+        async function fetchLiveExamReportData(studentName) {
+            const target = studentName || userNickname || '아람';
+            const pool = (typeof EXAM_QUIZ_POOL !== 'undefined' && Array.isArray(EXAM_QUIZ_POOL)) ? EXAM_QUIZ_POOL : [];
+            const poolById = {};
+            pool.forEach(q => { poolById[q.id] = q; });
+
+            const qStats = {};
+            const dateCounts = {};
+            let totalLogs = 0;
+            const wbDoneSet = new Set();
+
+            try {
+                const [logsRes, wbSyncRes] = await Promise.all([
+                    supabaseClient
+                        .from('study_logs')
+                        .select('id,subject,detail,created_at')
+                        .eq('creator', target)
+                        .in('subject', ['EXAM_QUIZ', 'REVIEW_QUIZ', 'WORKBOOK_DONE'])
+                        .order('created_at', { ascending: true })
+                        .limit(1000),
+                    supabaseClient
+                        .from('study_words')
+                        .select('meaning')
+                        .eq('subject', 'QUIZ_BANK_SYNC')
+                        .eq('word', `QUIZ_BANK_SYNC_${target}`)
+                        .limit(1)
+                ]);
+
+                if (!wbSyncRes.error && Array.isArray(wbSyncRes.data) && wbSyncRes.data.length > 0) {
+                    try {
+                        const parsed = typeof wbSyncRes.data[0].meaning === 'string'
+                            ? JSON.parse(wbSyncRes.data[0].meaning) : wbSyncRes.data[0].meaning;
+                        if (parsed && Array.isArray(parsed.completedWorkbookIds)) {
+                            parsed.completedWorkbookIds.forEach(id => wbDoneSet.add(id));
+                        }
+                    } catch (e) {}
+                }
+
+                if (!logsRes.error && Array.isArray(logsRes.data) && logsRes.data.length > 0) {
+                    logsRes.data.forEach(row => {
+                        let d = null;
+                        try { d = typeof row.detail === 'string' ? JSON.parse(row.detail) : row.detail; } catch (e) {}
+                        if (!d) return;
+
+                        if (row.subject === 'WORKBOOK_DONE') {
+                            if (d.topicId) wbDoneSet.add(d.topicId);
+                            return;
+                        }
+
+                        totalLogs++;
+                        if (row.created_at) {
+                            const dayStr = getLocalDateStr(new Date(row.created_at));
+                            dateCounts[dayStr] = (dateCounts[dayStr] || 0) + 1;
+                        }
+
+                        let matched = d.questionId ? poolById[d.questionId] : null;
+                        if (!matched && d.question) {
+                            const qStr = String(d.question).trim();
+                            matched = pool.find(pq => pq.question === qStr || qStr.includes(pq.question.substring(0, 28)));
+                        }
+                        if (!matched) return;
+
+                        if (!qStats[matched.id]) {
+                            qStats[matched.id] = { correct: 0, wrong: 0, suspect: 0, lastCorrect: false };
+                        }
+                        const st = qStats[matched.id];
+                        if (d.isCorrect) st.correct++; else st.wrong++;
+                        if (d.suspectGuess || (d.elapsedSec !== undefined && Number(d.elapsedSec) < 3)) st.suspect++;
+                        st.lastCorrect = !!d.isCorrect;
+                    });
+                }
+            } catch (e) {
+                console.error('[fetchLiveExamReportData] Supabase fetch fallback:', e);
+            }
+
+            // 로컬 기록도 합산/보완 (오프라인이거나 방금 푼 경우)
+            if (target === userNickname && typeof UniversalReviewManager !== 'undefined') {
+                const localRecs = UniversalReviewManager.loadRecords(target);
+                if (Object.keys(qStats).length === 0) {
+                    Object.values(localRecs).forEach(rec => {
+                        if (!poolById[rec.id]) return;
+                        qStats[rec.id] = {
+                            correct: rec.correctCount || 0,
+                            wrong: rec.wrongCount || 0,
+                            suspect: 0,
+                            lastCorrect: !!rec.isCorrect
+                        };
+                    });
+                }
+                if (Array.isArray(quizBankState.completedWorkbookIds)) {
+                    quizBankState.completedWorkbookIds.forEach(id => wbDoneSet.add(id));
+                }
+            }
+
+            return buildFullExamReportFromRecords(target, qStats, dateCounts, totalLogs, Array.from(wbDoneSet));
+        }
+
+        function buildExamAnalysisReportHtml(report) {
+            const rowsHtml = report.subjects.map(s => {
+                const accText = s.accuracy !== null ? `${s.accuracy}%` : '미시도';
+                const accBadge = s.isLowestAcc
+                    ? `<span class="pill red">최저</span>`
+                    : (s.isHighestAcc ? `<span class="pill green">최고</span>` : '');
+                const accCls = s.accuracy === null ? 'muted' : (s.accuracy < 55 ? 'bad' : (s.accuracy >= 70 ? 'good' : 'mid'));
+
+                let weakHtml = '<span class="muted">오답 없음 (안정적)</span>';
+                if (s.topWeakUnits.length > 0) {
+                    const topU = s.topWeakUnits[0];
+                    const catTags = s.topCats.map(c => `<span class="mini-tag">${escapeHtml(c.cat)} (${c.cnt}회)</span>`).join(' ');
+                    weakHtml = `
+                        <div><strong>${escapeHtml(topU.unit)}</strong>: 오답 <strong>${topU.wrongTotal}회</strong>${topU.accuracy !== null ? ` (${topU.accuracy}%)` : ''}${s.stillWrong > 0 ? ` <span class="pill orange">미해결 ${s.stillWrong}</span>` : ''}</div>
+                        <div class="sub-line">${catTags}${s.suspectTotal >= 4 ? ` · <span class="warn-txt">찍기의심 ${s.suspectTotal}회</span>` : ''}</div>
+                    `;
+                }
+
+                const blindHtml = s.blindUnits.length > 0
+                    ? s.blindUnits.map(u => `<span class="blind-chip">${escapeHtml(u.unit)} <strong>(${u.attempted}/${u.total})</strong></span>`).join(' ')
+                    : '<span class="good-txt">전 단원 학습 시작 ✅</span>';
+
+                return `
+                    <tr>
+                        <td class="col-subj">
+                            <div class="subj-name">${s.icon} ${escapeHtml(s.subject)}</div>
+                            <div class="subj-day">${escapeHtml(s.examDayLabel)}</div>
+                        </td>
+                        <td class="col-num">
+                            <strong>${s.attempted}/${s.total}</strong>
+                            <div class="bar-wrap"><div class="bar-fill" style="width:${s.coverage}%;"></div></div>
+                            <div class="pct">${s.coverage}%</div>
+                        </td>
+                        <td class="col-acc ${accCls}">
+                            <div class="acc-val">${accText}</div>
+                            ${accBadge}
+                            ${s.tries > 0 ? `<div class="pct">${s.correctTotal}/${s.tries}</div>` : ''}
+                        </td>
+                        <td class="col-weak">${weakHtml}</td>
+                        <td class="col-blind">${blindHtml}</td>
+                    </tr>
+                `;
+            }).join('');
+
+            const rxCardsHtml = report.recommendedSlots.map(slot => `
+                <div class="rx-card ${slot.roleType}">
+                    <div class="rx-role">${escapeHtml(slot.roleLabel)}</div>
+                    <div class="rx-title">${slot.topic.icon} [${escapeHtml(slot.topic.subject)}] ${escapeHtml(slot.topic.title)}</div>
+                    <div class="rx-badge">${escapeHtml(slot.badge)}</div>
+                </div>
+            `).join('');
+
+            const topCatHtml = report.topWrongCategories.length > 0
+                ? report.topWrongCategories.map((c, idx) => `
+                    <div class="cat-row">
+                        <span class="cat-rank">${idx + 1}</span>
+                        <span class="cat-name"><strong>[${escapeHtml(c.subject)}]</strong> ${escapeHtml(c.category)}${c.stillWrong ? ' <span class="pill orange">미해결</span>' : ''}</span>
+                        <span class="cat-cnt">오답 ${c.wrong}회</span>
+                    </div>
+                `).join('')
+                : '<div class="muted" style="padding:6px;">누적된 오답 유형이 없습니다.</div>';
+
+            const blindCheckHtml = report.allBlindUnits.length > 0
+                ? report.allBlindUnits.map(u => `
+                    <div class="chk-row">☐ <strong>[${escapeHtml(u.subject)}]</strong> ${escapeHtml(u.unit)} <span class="muted">(${u.attempted}/${u.total}문제)</span></div>
+                `).join('')
+                : '<div class="good-txt" style="padding:6px;">🎉 모든 단원을 고르게 풀고 있어요!</div>';
+
+            const activityStr = report.dailyActivity.length > 0
+                ? report.dailyActivity.map(d => `${d.date.slice(5)}: <strong>${d.count}회</strong>`).join(' · ')
+                : '최근 기록 없음';
+
+            return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>학습 데이터 정밀 분석 리포트 (${escapeHtml(report.studentName)} · ${report.generatedAt})</title>
+            <style>
+                @page { size: A4 portrait; margin: 9mm; }
+                * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; margin: 0; padding: 14px; color: #0f172a; background: #e2e8f0; font-size: 8.6pt; line-height: 1.42; }
+                .bar { max-width: 210mm; margin: 0 auto 10px; background: #1e293b; color: #fff; padding: 9px 14px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; }
+                .bar button { background: #38bdf8; color: #0f172a; border: none; padding: 7px 14px; border-radius: 7px; font-weight: 800; cursor: pointer; }
+                .sheet { max-width: 210mm; margin: 0 auto; background: #fff; padding: 9mm 10mm; border-radius: 10px; box-shadow: 0 4px 18px rgba(0,0,0,.12); }
+                .hero { background: linear-gradient(135deg, #1e3a8a, #4338ca); color: #fff; padding: 10px 14px; border-radius: 9px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 9px; }
+                .hero h1 { margin: 0; font-size: 13pt; }
+                .hero .sub { font-size: 8pt; opacity: .92; margin-top: 2px; }
+                .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 10px; }
+                .kpi { background: #f8fafc; border: 1.2px solid #cbd5e1; border-radius: 8px; padding: 6px 8px; text-align: center; }
+                .kpi .v { font-size: 12pt; font-weight: 800; color: #1e3a8a; }
+                .kpi .l { font-size: 7.4pt; color: #64748b; }
+                .sec-title { font-size: 9.5pt; font-weight: 800; color: #1e293b; margin: 8px 0 5px; display: flex; align-items: center; gap: 5px; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 8pt; }
+                th { background: #eef2ff; color: #1e3a8a; font-weight: 800; border: 1px solid #c7d2fe; padding: 5px 6px; text-align: center; }
+                td { border: 1px solid #cbd5e1; padding: 5px 6px; vertical-align: middle; }
+                tr:nth-child(even) td { background: #fcfdff; }
+                .col-subj { width: 12%; text-align: center; }
+                .subj-name { font-weight: 800; font-size: 8.8pt; }
+                .subj-day { font-size: 7pt; color: #64748b; }
+                .col-num { width: 11%; text-align: center; }
+                .bar-wrap { height: 5px; background: #e2e8f0; border-radius: 99px; overflow: hidden; margin: 2px 0; }
+                .bar-fill { height: 100%; background: #4f46e5; }
+                .pct { font-size: 7pt; color: #64748b; }
+                .col-acc { width: 11%; text-align: center; }
+                .acc-val { font-size: 9.5pt; font-weight: 800; }
+                .col-acc.bad .acc-val { color: #dc2626; }
+                .col-acc.mid .acc-val { color: #d97706; }
+                .col-acc.good .acc-val { color: #16a34a; }
+                .col-weak { width: 35%; }
+                .col-blind { width: 31%; }
+                .sub-line { margin-top: 2px; font-size: 7.4pt; color: #475569; line-height: 1.45; }
+                .pill { display: inline-block; font-size: 6.8pt; font-weight: 800; padding: 1px 5px; border-radius: 4px; }
+                .pill.red { background: #fee2e2; color: #b91c1c; }
+                .pill.green { background: #dcfce7; color: #15803d; }
+                .pill.orange { background: #ffedd5; color: #c2410c; }
+                .mini-tag { display: inline-block; background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; border-radius: 4px; padding: 0 4px; font-size: 7.2pt; margin: 1px 2px 1px 0; }
+                .blind-chip { display: inline-block; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 1px 5px; font-size: 7.3pt; margin: 1px 2px 2px 0; }
+                .warn-txt { color: #c2410c; font-weight: 700; }
+                .good-txt { color: #15803d; font-weight: 700; font-size: 7.8pt; }
+                .muted { color: #94a3b8; font-size: 7.6pt; }
+                .rx-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 10px; }
+                .rx-card { border: 1.4px solid #5eead4; background: #f0fdfa; border-radius: 8px; padding: 7px 8px; }
+                .rx-card.bonus { border-color: #c4b5fd; background: #f5f3ff; }
+                .rx-role { font-size: 7.3pt; font-weight: 800; color: #0f766e; margin-bottom: 3px; }
+                .rx-card.bonus .rx-role { color: #6d28d9; }
+                .rx-title { font-size: 8.4pt; font-weight: 800; color: #0f172a; margin-bottom: 4px; line-height: 1.3; }
+                .rx-badge { font-size: 7.3pt; color: #c2410c; font-weight: 700; }
+                .bottom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+                .panel { border: 1.2px solid #cbd5e1; border-radius: 8px; padding: 7px 9px; background: #fff; }
+                .panel-head { font-size: 8.6pt; font-weight: 800; color: #1e293b; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 4px; margin-bottom: 5px; }
+                .cat-row { display: flex; align-items: center; gap: 5px; font-size: 7.7pt; padding: 2.5px 0; border-bottom: 1px dashed #f1f5f9; }
+                .cat-row:last-child { border-bottom: none; }
+                .cat-rank { width: 15px; height: 15px; border-radius: 50%; background: #fee2e2; color: #b91c1c; font-size: 7pt; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+                .cat-name { flex: 1; }
+                .cat-cnt { font-weight: 800; color: #dc2626; white-space: nowrap; }
+                .chk-row { font-size: 7.7pt; padding: 2px 0; border-bottom: 1px dashed #f1f5f9; }
+                .chk-row:last-child { border-bottom: none; }
+                .pace-bar { margin-top: 8px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 7px; padding: 5px 9px; font-size: 7.6pt; color: #475569; }
+                @media print { body { background: #fff; padding: 0; } .bar { display: none; } .sheet { box-shadow: none; padding: 0; max-width: none; } }
+            </style></head><body>
+            <div class="bar"><span>📊 ${escapeHtml(report.studentName)} 기말고사 학습 데이터 정밀 분석 리포트 (${report.generatedAt})</span><button onclick="window.print()">🖨️ A4 인쇄 / PDF 저장</button></div>
+            <div class="sheet">
+                <div class="hero">
+                    <div>
+                        <h1>📊 ${escapeHtml(report.studentName)} 기말고사 학습 데이터 정밀 분석표</h1>
+                        <div class="sub">기준일: ${report.generatedAt} (${escapeHtml(report.ddayText)}) · 실제 풀이 로그 ${report.totalLogs}건 실시간 집계</div>
+                    </div>
+                    <div style="font-weight:800; font-size:8.5pt; background:rgba(255,255,255,.2); padding:4px 10px; border-radius:999px;">약점 + 사각지대 한눈에 보기</div>
+                </div>
+                <div class="kpi-row">
+                    <div class="kpi"><div class="v">${report.overallAttempted}/${report.totalPool} (${report.overallCoverage}%)</div><div class="l">전체 진도율</div></div>
+                    <div class="kpi"><div class="v" style="color:${report.overallAccuracy !== null && report.overallAccuracy < 60 ? '#dc2626' : '#059669'};">${report.overallAccuracy !== null ? report.overallAccuracy + '%' : '-'}</div><div class="l">누적 정답률 (${report.overallCorrect}/${report.overallCorrect + report.overallWrong})</div></div>
+                    <div class="kpi"><div class="v" style="color:#ea580c;">${report.allBlindUnits.length}개 단원</div><div class="l">아직 안 푼 사각지대</div></div>
+                    <div class="kpi"><div class="v" style="color:#0f766e;">${report.wbConquered}/${report.wbTotal}</div><div class="l">16대 핵심 워크북 정복</div></div>
+                </div>
+
+                <div class="sec-title">📋 1. 전 6과목 진도 · 정답률 · 핵심 취약 포인트 · 사각지대 정밀 진단</div>
+                <table>
+                    <thead>
+                        <tr><th>과목</th><th>진도</th><th>정답률</th><th>💥 핵심 취약 포인트 (오답 집중)</th><th>🧭 아직 안 푼 사각지대</th></tr>
+                    </thead>
+                    <tbody>${rowsHtml}</tbody>
+                </table>
+
+                <div class="sec-title">🎯 2. AI 분석 처방 — 오늘 꼭 알자! 2+1 맞춤 워크북</div>
+                <div class="rx-grid">${rxCardsHtml}</div>
+
+                <div class="bottom-grid">
+                    <div class="panel">
+                        <div class="panel-head">💥 세부 유형별 오답 TOP ${report.topWrongCategories.length}</div>
+                        ${topCatHtml}
+                    </div>
+                    <div class="panel">
+                        <div class="panel-head">🧭 사각지대 단원 체크리스트 (풀고 체크하기!)</div>
+                        ${blindCheckHtml}
+                    </div>
+                </div>
+
+                <div class="pace-bar">📅 <strong>최근 일별 풀이 페이스:</strong> ${activityStr}</div>
+            </div></body></html>`;
+        }
+
+        async function printExamAnalysisReport(fromDadView = false) {
+            const targetStudent = fromDadView ? (typeof getTargetChild === 'function' ? getTargetChild() : '아람') : (userNickname || '아람');
+            const win = window.open('', '_blank', 'width=940,height=1080');
+            if (!win) {
+                alert('팝업이 차단되어 있습니다. 브라우저 팝업 허용 후 다시 눌러 주세요!');
+                return;
+            }
+            win.document.write('<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>분석 중...</title></head><body style="font-family:Malgun Gothic,sans-serif;text-align:center;padding:60px;color:#334155;"><h2>⏳ ' + escapeHtml(targetStudent) + '의 최신 학습 데이터를 분석하고 있습니다...</h2><p>잠시만 기다려 주세요 (1~2초)</p></body></html>');
+            win.document.close();
+
+            try {
+                const report = await fetchLiveExamReportData(targetStudent);
+                const html = buildExamAnalysisReportHtml(report);
+                win.document.open();
+                win.document.write(html);
+                win.document.close();
+            } catch (e) {
+                console.error('[printExamAnalysisReport] error:', e);
+                win.document.open();
+                win.document.write('<p style="padding:30px;color:#dc2626;">리포트 생성 중 오류가 발생했습니다. 다시 시도해 주세요.</p>');
+                win.document.close();
+            }
+        }
+
+        async function printDailyWorkbookFromDad() {
+            const targetStudent = (typeof getTargetChild === 'function' ? getTargetChild() : '아람');
+            const win = window.open('', '_blank', 'width=920,height=1080');
+            if (!win) {
+                alert('팝업이 차단되어 있습니다. 브라우저 팝업 허용 후 다시 눌러 주세요!');
+                return;
+            }
+            win.document.write('<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>워크북 생성 중...</title></head><body style="font-family:Malgun Gothic,sans-serif;text-align:center;padding:60px;color:#0f766e;"><h2>⏳ ' + escapeHtml(targetStudent) + '의 실제 풀이 기록으로 오늘 2+1 워크북을 생성 중입니다...</h2></body></html>');
+            win.document.close();
+
+            try {
+                const report = await fetchLiveExamReportData(targetStudent);
+                const todayStr = report.generatedAt;
+                const topicsHtml = report.recommendedSlots.map(slot => {
+                    const t = slot.topic;
+                    const conceptsHtml = t.concepts.map(c => `<div class="c-box"><div class="c-head">${c.heading}</div><ul>${c.points.map(p => `<li>${p}</li>`).join('')}</ul></div>`).join('');
+                    const blanksHtml = t.blanks.map((b, i) => `<div class="q-line"><strong>${i + 1}.</strong> ${escapeHtml(b.sentence).replace('___', '<span class="blank-line">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span>')} <span class="choices">[보기: ${b.choices.map(escapeHtml).join(' / ')}]</span></div>`).join('');
+                    const oxHtml = t.oxList.map((o, i) => `<div class="q-line"><strong>${i + 1}.</strong> ${escapeHtml(o.statement)} <span class="ox-mark">( &nbsp;O &nbsp;/&nbsp; X&nbsp; )</span></div>`).join('');
+                    return `
+                        <div class="topic-sheet">
+                            <div class="topic-head ${slot.roleType}">
+                                <div>
+                                    <span class="role-pill">${escapeHtml(slot.roleLabel)}</span>
+                                    <span class="reason-pill">${escapeHtml(slot.badge)}</span>
+                                    <h2>${t.icon} [${escapeHtml(t.subject)}] ${escapeHtml(t.title)}</h2>
+                                </div>
+                                <div class="stamp-box">정복 도장<br>☐</div>
+                            </div>
+                            <div class="sec-title">1️⃣ 30초 핵심 개념</div>
+                            <div class="c-grid">${conceptsHtml}</div>
+                            <div class="sec-title">2️⃣ 손으로 빈칸 채우기</div>
+                            <div class="q-box">${blanksHtml}</div>
+                            <div class="sec-title">3️⃣ 시험 단골 함정 OX</div>
+                            <div class="q-box">${oxHtml}</div>
+                        </div>
+                    `;
+                }).join('');
+                const answersHtml = report.recommendedSlots.map((slot, sIdx) => {
+                    const t = slot.topic;
+                    const bAns = t.blanks.map((b, i) => `${i + 1}) ${b.answer}`).join(' · ');
+                    const oAns = t.oxList.map((o, i) => `${i + 1}) ${o.answer}`).join(' · ');
+                    return `<div><strong>[${sIdx + 1}. ${escapeHtml(t.subject)} - ${escapeHtml(t.title)}]</strong> 빈칸: ${escapeHtml(bAns)} | OX: ${escapeHtml(oAns)}</div>`;
+                }).join('');
+
+                win.document.open();
+                win.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>${escapeHtml(targetStudent)} 오늘 2+1 맞춤 워크북 (${todayStr})</title>
+                <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+                <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"><\/script>
+                <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false});"><\/script>
+                <style>
+                    @page { size: A4 portrait; margin: 10mm; }
+                    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                    body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; margin: 0; padding: 14px; color: #1e293b; background: #f1f5f9; font-size: 9pt; line-height: 1.5; }
+                    .bar { max-width: 210mm; margin: 0 auto 10px; background: #0f766e; color: #fff; padding: 9px 14px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; }
+                    .bar button { background: #fbbf24; color: #1e293b; border: none; padding: 7px 14px; border-radius: 7px; font-weight: 800; cursor: pointer; }
+                    .sheet { max-width: 210mm; margin: 0 auto; background: #fff; padding: 10mm 11mm; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.1); }
+                    .hero { background: linear-gradient(135deg, #0f766e, #0d9488); color: #fff; padding: 10px 14px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+                    .hero h1 { margin: 0; font-size: 13.5pt; }
+                    .hero .sub { font-size: 8.3pt; opacity: .94; margin-top: 2px; }
+                    .topic-sheet { border: 1.4px solid #cbd5e1; border-radius: 9px; padding: 9px 11px; margin-bottom: 10px; break-inside: avoid; }
+                    .topic-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1.8px solid #0d9488; padding-bottom: 6px; margin-bottom: 7px; }
+                    .topic-head.bonus { border-bottom-color: #7c3aed; }
+                    .topic-head h2 { margin: 4px 0 0; font-size: 10.8pt; color: #0f172a; }
+                    .role-pill { display: inline-block; background: #ccfbf1; color: #0f766e; font-size: 7.5pt; font-weight: 800; padding: 1px 6px; border-radius: 4px; margin-right: 4px; }
+                    .topic-head.bonus .role-pill { background: #ede9fe; color: #6d28d9; }
+                    .reason-pill { display: inline-block; background: #fff7ed; color: #c2410c; font-size: 7.5pt; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
+                    .stamp-box { border: 1.4px dashed #94a3b8; border-radius: 6px; padding: 4px 8px; text-align: center; font-size: 7.5pt; color: #64748b; flex-shrink: 0; }
+                    .sec-title { font-size: 8.6pt; font-weight: 800; color: #0f766e; margin: 6px 0 4px; }
+                    .c-grid { display: grid; grid-template-columns: 1fr; gap: 4px; }
+                    .c-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 8px; }
+                    .c-head { font-weight: 800; font-size: 8.4pt; color: #1e293b; margin-bottom: 2px; }
+                    .c-box ul { margin: 0; padding-left: 16px; font-size: 8.1pt; }
+                    .c-box li { margin-bottom: 1px; }
+                    .q-box { background: #fff; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 6px 8px; }
+                    .q-line { font-size: 8.3pt; margin-bottom: 4px; }
+                    .q-line:last-child { margin-bottom: 0; }
+                    .blank-line { display: inline-block; border-bottom: 1.4px solid #0f766e; min-width: 56px; }
+                    .choices { color: #64748b; font-size: 7.6pt; margin-left: 4px; }
+                    .ox-mark { float: right; font-weight: 800; color: #0f766e; }
+                    .ans-box { margin-top: 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 7px; padding: 7px 9px; font-size: 7.8pt; color: #475569; line-height: 1.55; }
+                    @media print { body { background: #fff; padding: 0; } .bar { display: none; } .sheet { box-shadow: none; padding: 0; max-width: none; } }
+                </style></head><body>
+                <div class="bar"><span>📓 ${escapeHtml(targetStudent)} 오늘 꼭 알자! 2+1 맞춤 워크북 (${todayStr})</span><button onclick="window.print()">🖨️ A4 인쇄 / PDF 저장</button></div>
+                <div class="sheet">
+                    <div class="hero">
+                        <div>
+                            <h1>📓 오늘 꼭 알자! 2+1 맞춤 워크북 (${todayStr})</h1>
+                            <div class="sub">${escapeHtml(targetStudent)}의 실제 오답·진도 로그(${report.totalLogs}건) 기반 실시간 처방 · 16대 핵심 중 ${report.wbConquered}개 정복!</div>
+                        </div>
+                        <div style="font-weight:800; font-size:9pt; background:rgba(255,255,255,.2); padding:4px 10px; border-radius:999px;">필수 2 + 보너스 1</div>
+                    </div>
+                    ${topicsHtml}
+                    <div class="ans-box"><strong>🔑 빠른 정답 확인</strong>${answersHtml}</div>
+                </div></body></html>`);
+                win.document.close();
+            } catch (e) {
+                console.error('[printDailyWorkbookFromDad] error:', e);
+            }
+        }
+
+        function renderExamWorkbookRunner(container, scheduleBannerHtml, submodeTabsHtml, plan) {
+            const topic = EXAM_WORKBOOK_TOPICS.find(t => t.id === wbActiveTopicId);
+            if (!topic || !wbSession) {
+                wbActiveTopicId = null;
+                renderExamWorkbookBlock(container, getExamAnalysisData(), scheduleBannerHtml, submodeTabsHtml);
+                return;
+            }
+            const info = plan.analyzed.find(a => a.topic.id === topic.id);
+            const step = wbSession.step;
+
+            const stepsNav = [
+                { num: 1, label: '1. 개념' },
+                { num: 2, label: '2. 빈칸' },
+                { num: 3, label: '3. 함정 OX' },
+                { num: 4, label: '4. 실전 확인' }
+            ].map(s => `
+                <div class="wb-step-pill ${step === s.num ? 'current' : (step > s.num ? 'done' : '')}">
+                    ${step > s.num ? '✅' : ''} ${s.label}
+                </div>
+            `).join('');
+
+            let bodyHtml = '';
+
+            if (step === 1) {
+                const conceptCards = topic.concepts.map(c => `
+                    <div class="wb-concept-card">
+                        <div class="wb-concept-head">${c.heading}</div>
+                        <ul class="wb-concept-list">
+                            ${c.points.map(p => `<li>${p}</li>`).join('')}
+                        </ul>
+                    </div>
+                `).join('');
+
+                bodyHtml = `
+                    <div class="wb-step-intro">💡 <strong>Step 1. 30초 핵심 개념</strong> — 소리 내어 한 번씩 읽고 머릿속에 사진을 찍어 두세요!</div>
+                    ${conceptCards}
+                    <button type="button" class="wb-primary-btn" onclick="goWorkbookStep(2)">핵심 읽었어요! Step 2 빈칸 채우기 ▶</button>
+                `;
+            } else if (step === 2) {
+                const totalBlanks = topic.blanks.length;
+                const filledCount = Object.keys(wbSession.blanksFilled).length;
+                const allFilled = filledCount >= totalBlanks;
+
+                const blanksHtml = topic.blanks.map((b, bIdx) => {
+                    const filledVal = wbSession.blanksFilled[bIdx];
+                    const wrongVal = wbSession.blankWrong[bIdx];
+                    const parts = b.sentence.split('___');
+                    const renderedSentence = parts.length === 2
+                        ? `${escapeHtml(parts[0])}<span class="wb-blank-slot ${filledVal ? 'filled' : ''}">${filledVal ? escapeHtml(filledVal) : '_____'}</span>${escapeHtml(parts[1])}`
+                        : escapeHtml(b.sentence);
+
+                    const chipsHtml = b.choices.map(ch => {
+                        const isChosenRight = filledVal === ch;
+                        const isChosenWrong = !filledVal && wrongVal === ch;
+                        const safeArg = ch.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                        return `
+                            <button type="button"
+                                class="wb-chip-btn ${isChosenRight ? 'correct' : ''} ${isChosenWrong ? 'wrong' : ''}"
+                                ${filledVal ? 'disabled' : ''}
+                                onclick="selectWbBlankChoice(${bIdx}, '${safeArg}')">
+                                ${escapeHtml(ch)}
+                            </button>
+                        `;
+                    }).join('');
+
+                    return `
+                        <div class="wb-blank-card ${filledVal ? 'solved' : ''}">
+                            <div class="wb-blank-q"><span class="wb-q-num">Q${bIdx + 1}</span> ${renderedSentence}</div>
+                            <div class="wb-chip-row">${chipsHtml}</div>
+                            ${wrongVal && !filledVal ? `<div class="wb-hint-line">💡 힌트: ${escapeHtml(b.hint)}</div>` : ''}
+                        </div>
+                    `;
+                }).join('');
+
+                bodyHtml = `
+                    <div class="wb-step-intro">✏️ <strong>Step 2. 핵심 빈칸 채우기 (${filledCount}/${totalBlanks})</strong> — 알맞은 키워드를 톡 눌러 문장을 완성해 봐요!</div>
+                    ${blanksHtml}
+                    <div class="wb-nav-row">
+                        <button type="button" class="wb-sub-btn" onclick="goWorkbookStep(1)">◀ 개념 다시 보기</button>
+                        <button type="button" class="wb-primary-btn" ${allFilled ? '' : 'disabled'} onclick="goWorkbookStep(3)">
+                            ${allFilled ? '빈칸 완성! Step 3 함정 OX ▶' : `남은 빈칸 ${totalBlanks - filledCount}개 채우기`}
+                        </button>
+                    </div>
+                `;
+            } else if (step === 3) {
+                const totalOx = topic.oxList.length;
+                const answeredCount = Object.keys(wbSession.oxAnswered).length;
+                const allAnswered = answeredCount >= totalOx;
+
+                const oxHtml = topic.oxList.map((ox, oIdx) => {
+                    const ans = wbSession.oxAnswered[oIdx];
+                    return `
+                        <div class="wb-ox-card ${ans ? (ans.isCorrect ? 'right' : 'wrong') : ''}">
+                            <div class="wb-ox-q"><span class="wb-q-num">함정 ${oIdx + 1}</span> ${escapeHtml(ox.statement)}</div>
+                            <div class="wb-ox-btn-row">
+                                <button type="button" class="wb-ox-btn o-btn ${ans && ans.chosen === 'O' ? (ans.isCorrect ? 'selected-right' : 'selected-wrong') : ''}" ${ans ? 'disabled' : ''} onclick="answerWbOx(${oIdx}, 'O')">⭕ 맞다 (O)</button>
+                                <button type="button" class="wb-ox-btn x-btn ${ans && ans.chosen === 'X' ? (ans.isCorrect ? 'selected-right' : 'selected-wrong') : ''}" ${ans ? 'disabled' : ''} onclick="answerWbOx(${oIdx}, 'X')">❌ 함정이다 (X)</button>
+                            </div>
+                            ${ans ? `
+                                <div class="wb-ox-exp ${ans.isCorrect ? 'right' : 'wrong'}">
+                                    <strong>${ans.isCorrect ? '🎯 정확해요!' : `👀 함정에 걸렸어요! 정답은 ${ox.answer}`}</strong><br>
+                                    ${escapeHtml(ox.explanation)}
+                                </div>
+                            ` : ''}
+                        </div>
+                    `;
+                }).join('');
+
+                bodyHtml = `
+                    <div class="wb-step-intro">⚠️ <strong>Step 3. 시험 단골 함정 OX (${answeredCount}/${totalOx})</strong> — 선생님이 자주 파는 함정을 피해보세요!</div>
+                    ${oxHtml}
+                    <div class="wb-nav-row">
+                        <button type="button" class="wb-sub-btn" onclick="goWorkbookStep(2)">◀ 빈칸으로</button>
+                        <button type="button" class="wb-primary-btn" ${allAnswered ? '' : 'disabled'} onclick="goWorkbookStep(4)">
+                            ${allAnswered ? '함정 돌파! Step 4 실전 2문제 ▶' : `OX ${totalOx - answeredCount}개 더 풀기`}
+                        </button>
+                    </div>
+                `;
+            } else if (step === 4) {
+                const items = wbSession.checkItems || [];
+                const passedCount = Object.keys(wbSession.checkPassed).length;
+                const allPassed = items.length === 0 || passedCount >= items.length;
+
+                const checkCards = items.map((disp, qIdx) => {
+                    const q = disp.quiz;
+                    const sel = wbSession.checkSelected[qIdx];
+                    const passed = !!wbSession.checkPassed[qIdx];
+                    const hasTriedWrong = sel !== undefined && !passed;
+
+                    const optsHtml = disp.options.map((optText, optIdx) => {
+                        let cls = 'wb-check-opt';
+                        if (passed && optIdx === disp.answer) cls += ' correct';
+                        else if (hasTriedWrong && optIdx === sel) cls += ' wrong';
+                        return `
+                            <button type="button" class="${cls}" ${passed ? 'disabled' : ''} onclick="selectWbCheckOption(${qIdx}, ${optIdx})">
+                                <span class="wb-opt-num">${optIdx + 1}</span>
+                                <span>${escapeHtml(optText)}</span>
+                            </button>
+                        `;
+                    }).join('');
+
+                    return `
+                        <div class="wb-check-card ${passed ? 'passed' : ''}">
+                            <div class="wb-check-meta">실전 확인 ${qIdx + 1} · ${escapeHtml(q.category || q.unit)}</div>
+                            <div class="wb-check-q">${escapeHtml(q.question).replace(/\n/g, '<br>')}</div>
+                            <div class="wb-check-opts">${optsHtml}</div>
+                            ${passed ? `
+                                <div class="wb-ox-exp right">
+                                    <strong>🎉 정답 통과!</strong><br>${escapeHtml(q.explanation || '')}
+                                </div>
+                            ` : (hasTriedWrong ? `
+                                <div class="wb-ox-exp wrong">
+                                    <strong>💡 아깝네요! 아래 핵심을 보고 정답을 다시 골라보세요:</strong><br>${escapeHtml(q.explanation || '')}
+                                </div>
+                            ` : '')}
+                        </div>
+                    `;
+                }).join('');
+
+                bodyHtml = `
+                    <div class="wb-step-intro">🎯 <strong>Step 4. 실전 기출 확인 (${passedCount}/${items.length})</strong> — 방금 익힌 개념을 실제 문제로 완벽 확인!</div>
+                    ${checkCards}
+                    <div class="wb-nav-row">
+                        <button type="button" class="wb-sub-btn" onclick="goWorkbookStep(3)">◀ 함정 OX</button>
+                        <button type="button" class="wb-finish-btn" ${allPassed ? '' : 'disabled'} onclick="completeWorkbookTopic()">
+                            ${allPassed
+                                ? ((isExamRewardEnabled() && !(Array.isArray(quizBankState.completedWorkbookIds) && quizBankState.completedWorkbookIds.includes(topic.id)))
+                                    ? '🏆 주제 정복 도장 찍기! (+100원)'
+                                    : '🏆 주제 정복 도장 찍기!')
+                                : `실전 문제 ${items.length - passedCount}개 통과하기`}
+                        </button>
+                    </div>
+                `;
+            } else if (step === 5) {
+                const updatedPlan = getDailyWorkbookPlan(false);
+                const nextSlot = updatedPlan.slots.find(s => !s.isCompleted);
+                const rewardBanner = wbSession.rewardStatus === 'coupon'
+                    ? `<div class="wb-reward-pill coupon">🎊 +100원 보너스 적립 & 2,000원 저금통 쿠폰 달성!!</div>`
+                    : (wbSession.rewardStatus === 'earned'
+                        ? `<div class="wb-reward-pill">🪙 워크북 최초 정복 보너스 +100원 저금통 적립!</div>`
+                        : (wbSession.rewardStatus === 'already_conquered'
+                            ? `<div class="wb-reward-pill sub">✨ 이미 정복한 주제를 한 번 더 완벽 복습했어요!</div>`
+                            : `<div class="wb-reward-pill sub">✨ 오늘의 핵심 주제 1개를 완벽하게 정복했어요!</div>`));
+
+                bodyHtml = `
+                    <div class="wb-complete-box">
+                        <div class="wb-complete-emoji">🏆</div>
+                        <div class="wb-complete-title">[${escapeHtml(topic.subject)}] 주제 정복 완료!</div>
+                        <div class="wb-complete-sub">${escapeHtml(topic.title)}</div>
+                        ${rewardBanner}
+                        <div class="wb-relief-card">
+                            <div>📊 전체 16대 핵심 중 <strong>${updatedPlan.totalConquered} / ${updatedPlan.totalTopics}개</strong> 정복 (${updatedPlan.d1ReliefPct}%)</div>
+                            <div class="wb-relief-sub">
+                                ${updatedPlan.requiredDoneCount >= 2
+                                    ? '🎉 오늘 필수 2개 목표 달성 완료! 시험 전날(D-1) 부담이 확 줄어들었어요!'
+                                    : `🔥 오늘 필수 목표까지 딱 ${2 - updatedPlan.requiredDoneCount}개 남았어요!`}
+                            </div>
+                        </div>
+                        ${nextSlot ? `
+                            <button type="button" class="wb-primary-btn" onclick="openWorkbookTopic('${nextSlot.topic.id}')">
+                                ${nextSlot.slotIdx < 2 ? '🔥 다음 필수 주제로 바로 이동 ▶' : '⭐ 탄력 붙었다! 보너스 +1 도전하기 ▶'}
+                                <div style="font-size:11.5px; font-weight:400; opacity:.95; margin-top:2px;">${nextSlot.topic.icon} [${escapeHtml(nextSlot.topic.subject)}] ${escapeHtml(nextSlot.topic.title)}</div>
+                            </button>
+                        ` : ''}
+                        <button type="button" class="wb-sub-btn" style="width:100%; margin-top:8px;" onclick="closeWorkbookTopic()">📓 오늘 2+1 보드로 돌아가기</button>
+                    </div>
+                `;
+            }
+
+            container.innerHTML = `
+                <section class="exam-quiz-card wb-card">
+                    <div class="wb-runner-topbar">
+                        <button type="button" class="wb-back-link" onclick="closeWorkbookTopic()">← 오늘 2+1 목록</button>
+                        <span class="wb-runner-subj">${topic.icon} ${escapeHtml(topic.subject)} · 약 ${topic.estMinutes}분</span>
+                    </div>
+                    <div class="wb-runner-title">${escapeHtml(topic.title)}</div>
+                    ${info ? `<div class="wb-runner-reason">${escapeHtml(info.reasonBadge)}</div>` : ''}
+                    <div class="wb-stepper">${stepsNav}</div>
+                    ${bodyHtml}
+                </section>
+            `;
+            renderExamMath(container);
+        }
+
+        function renderExamWorkbookBlock(container, analysis, scheduleBannerHtml, submodeTabsHtml) {
+            stopExamTimer();
+            const plan = getDailyWorkbookPlan(false);
+
+            if (wbActiveTopicId && wbSession) {
+                renderExamWorkbookRunner(container, scheduleBannerHtml, submodeTabsHtml, plan);
+                return;
+            }
+
+            const studentLabel = userNickname || '아람';
+            const todayStr = getLocalDateStr(new Date());
+            const reqDone = plan.requiredDoneCount;
+            const dailyPct = Math.min(100, Math.round((reqDone / 2) * 100));
+
+            const slotCardsHtml = plan.slots.map(slot => {
+                const t = slot.topic;
+                const isDone = slot.isCompleted;
+                const isBonus = slot.roleType === 'bonus';
+                return `
+                    <div class="wb-slot-card ${isBonus ? 'bonus' : 'required'} ${isDone ? 'done' : ''}">
+                        <div class="wb-slot-top">
+                            <span class="wb-role-badge ${isBonus ? 'bonus' : 'required'}">${escapeHtml(slot.roleLabel)}</span>
+                            <span class="wb-day-pill">${t.examDay}일차 시험</span>
+                        </div>
+                        <div class="wb-slot-title">${t.icon} [${escapeHtml(t.subject)}] ${escapeHtml(t.title)}</div>
+                        <div class="wb-slot-reason">
+                            <span class="wb-reason-tag">${escapeHtml(slot.reasonBadge)}</span>
+                            <div class="wb-reason-desc">${escapeHtml(slot.reasonDetail)}</div>
+                        </div>
+                        <div class="wb-slot-footer">
+                            <span class="wb-est">⏱️ 약 ${t.estMinutes}분 · 4단계 완성${isDone ? '' : (isExamRewardEnabled() ? ' · 🪙 +100원' : '')}</span>
+                            <button type="button" class="wb-start-btn ${isDone ? 'done' : (isBonus ? 'bonus' : '')}" onclick="openWorkbookTopic('${t.id}')">
+                                ${isDone ? '🏆 정복 완료 (복습)' : '워크북 시작 ▶'}
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            // 전체 16개 워크북 지도 (과목별 필터)
+            const mapSubjects = ['전체', '국어', '과학', '역사', '영어', '수학', '한문'];
+            const mapFilterHtml = mapSubjects.map(s => `
+                <button type="button" class="wb-map-chip ${wbMapSubjectFilter === s ? 'active' : ''}" onclick="setWbMapSubjectFilter('${s}')">${s}</button>
+            `).join('');
+
+            const filteredMap = plan.analyzed.filter(a => wbMapSubjectFilter === '전체' || a.topic.subject === wbMapSubjectFilter);
+            const mapItemsHtml = filteredMap.map(a => `
+                <div class="wb-map-row ${a.isCompleted ? 'done' : ''}" onclick="openWorkbookTopic('${a.topic.id}')">
+                    <div class="wb-map-left">
+                        <div class="wb-map-head">
+                            <span>${a.isCompleted ? '✅' : '📘'}</span>
+                            <strong>[${escapeHtml(a.topic.subject)}]</strong>
+                            <span>${escapeHtml(a.topic.title)}</span>
+                        </div>
+                        <div class="wb-map-meta">${escapeHtml(a.reasonBadge)} · ${a.topic.examDay}일차</div>
+                    </div>
+                    <span class="wb-map-go">${a.isCompleted ? '복습' : '풀기 ▶'}</span>
+                </div>
+            `).join('');
+
+            container.innerHTML = `
+                <section class="exam-quiz-card wb-card">
+                    <div class="exam-heading">📓 오늘 꼭 알자! 2+1 워크북</div>
+                    <p class="exam-subtitle">${escapeHtml(studentLabel)}의 실제 풀이 기록을 분석해 매일 딱 2개(+보너스 1개)만 뽑아드려요!</p>
+                    ${scheduleBannerHtml}
+                    ${submodeTabsHtml}
+
+                    <div class="wb-hero-box">
+                        <div class="wb-hero-row">
+                            <span class="wb-hero-label">🎯 오늘의 필수 미션 (${todayStr})</span>
+                            <span class="wb-hero-count ${reqDone >= 2 ? 'clear' : ''}">${reqDone} / 2 완료${plan.bonusDone ? ' + ⭐보너스' : ''}</span>
+                        </div>
+                        <div class="wb-progress-track">
+                            <div class="wb-progress-fill ${reqDone >= 2 ? 'clear' : ''}" style="width:${dailyPct}%;"></div>
+                        </div>
+                        <div class="wb-hero-stats">
+                            <span>🏆 전체 16대 핵심 정복: <strong>${plan.totalConquered}/${plan.totalTopics}</strong></span>
+                            <span>😌 D-1 부담 감소: <strong>${plan.d1ReliefPct}%</strong></span>
+                        </div>
+                        <div class="wb-hero-actions three-cols">
+                            <button type="button" class="wb-mini-action" onclick="printDailyWorkbook()">🖨️ 2+1 인쇄</button>
+                            <button type="button" class="wb-mini-action report" onclick="printExamAnalysisReport(false)">📊 분석표 인쇄</button>
+                            <button type="button" class="wb-mini-action ghost" onclick="refreshDailyWorkbookPlan()">🔄 다시 분석</button>
+                        </div>
+                    </div>
+
+                    ${reqDone >= 2 ? `
+                        <div class="wb-allclear-banner">
+                            🎉 오늘 필수 2개 완벽 달성! ${plan.bonusDone ? '보너스까지 3개 올클리어 최고예요! 👑' : '탄력 붙었으면 아래 ⭐보너스 +1도 도전하거나 실전 풀기로 넘어가요!'}
+                        </div>
+                    ` : ''}
+
+                    <div class="wb-slots-wrap">
+                        ${slotCardsHtml}
+                    </div>
+
+                    <div class="wb-map-toggle-wrap">
+                        <button type="button" class="wb-map-toggle-btn" onclick="toggleWbAllMap()">
+                            🗺️ 전 과목 16대 핵심 워크북 전체 지도 (${plan.totalConquered}/${plan.totalTopics} 정복) ${wbShowAllMap ? '▲' : '▼'}
+                        </button>
+                        ${wbShowAllMap ? `
+                            <div class="wb-map-panel">
+                                <div class="wb-map-filters">${mapFilterHtml}</div>
+                                <div class="wb-map-list">${mapItemsHtml}</div>
+                            </div>
+                        ` : ''}
+                    </div>
+                </section>
+            `;
+            renderExamMath(container);
+        }
+
         function renderExamQuiz(container) {
             // 기말고사 탭 진입 시에도 과거 Supabase 기록 1회 동기화하여 취약점 분석에 반영
             if (!hasReviewSynced && !isReviewSyncing) {
@@ -3202,15 +4806,26 @@ const supabaseUrl = 'https://clzrbyplzjdrrscctcsl.supabase.co'
             const analysis = getExamAnalysisData();
             const needReviewCount = analysis.needReviewItems.length;
             const unseenCount = Math.max(0, analysis.totalPool - analysis.attemptedCount);
+            const wbPlanQuick = (typeof getDailyWorkbookPlan === 'function') ? getDailyWorkbookPlan(false) : null;
+            const wbBadgeTxt = wbPlanQuick
+                ? (wbPlanQuick.requiredDoneCount >= 2 ? '✅' : `${wbPlanQuick.requiredDoneCount}/2`)
+                : '2+1';
             const scheduleBannerHtml = buildExamScheduleBannerHtml();
             const submodeTabsHtml = `
-                <div class="exam-submode-tabs">
-                    <button type="button" class="exam-submode-btn ${examSubMode === 'practice' ? 'active' : ''}" onclick="setExamSubMode('practice')">📝 실전 풀기</button>
-                    <button type="button" class="exam-submode-btn ${examSubMode === 'mock' ? 'active' : ''}" onclick="setExamSubMode('mock')">⏱️ 모의고사</button>
-                    <button type="button" class="exam-submode-btn ${examSubMode === 'analysis' || examSubMode === 'wrong_drill' ? 'active' : ''}" onclick="setExamSubMode('analysis')">📊 약점 (${needReviewCount})</button>
-                    <button type="button" class="exam-submode-btn d1-tab ${examSubMode === 'd1' ? 'active' : ''}" onclick="setExamSubMode('d1')">🔥 D-1 필승</button>
+                <div class="exam-submode-tabs five-tabs">
+                    <button type="button" class="exam-submode-btn wb-tab ${examSubMode === 'workbook' ? 'active' : ''}" onclick="setExamSubMode('workbook')">📓 오늘 (${wbBadgeTxt})</button>
+                    <button type="button" class="exam-submode-btn ${examSubMode === 'practice' ? 'active' : ''}" onclick="setExamSubMode('practice')">📝 실전</button>
+                    <button type="button" class="exam-submode-btn ${examSubMode === 'mock' ? 'active' : ''}" onclick="setExamSubMode('mock')">⏱️ 모의</button>
+                    <button type="button" class="exam-submode-btn ${examSubMode === 'analysis' || examSubMode === 'wrong_drill' ? 'active' : ''}" onclick="setExamSubMode('analysis')">📊 약점(${needReviewCount})</button>
+                    <button type="button" class="exam-submode-btn d1-tab ${examSubMode === 'd1' ? 'active' : ''}" onclick="setExamSubMode('d1')">🔥 D-1</button>
                 </div>
             `;
+
+            // 📓 오늘 꼭 알자! AI 분석 2+1 맞춤 워크북 모드
+            if (examSubMode === 'workbook') {
+                renderExamWorkbookBlock(container, analysis, scheduleBannerHtml, submodeTabsHtml);
+                return;
+            }
 
             // 🔥 시험 전날(D-1) "정말 이것만은 보고 가자!" 필승 모드 화면
             if (examSubMode === 'd1') {
@@ -4454,7 +6069,7 @@ async function insertStudyLog(subject, content, detail) {
         let isExamScheduleOpen = false;
         let isExamCheatSheetOpen = false;
         let examCheatSheetSubject = '수학';
-        let examSubMode = 'practice'; // 'practice' | 'mock' | 'analysis' | 'wrong_drill'
+        let examSubMode = 'workbook'; // 'workbook' | 'practice' | 'mock' | 'analysis' | 'wrong_drill' | 'd1'
         let examWrongDrillQueue = [];
         let examWrongDrillIndex = 0;
         let examWrongDrillLabel = '';
@@ -4481,7 +6096,9 @@ async function insertStudyLog(subject, content, detail) {
             currentPoints: 0, // 0 ~ 2000원 (40개 달성 시 리셋 및 쿠폰 발급)
             todayAnswered: 0, // 오늘 푼 개수 (상식 퀴즈 하루 최대 10개 = 500원, 기말고사는 한도 없음)
             todayDate: '',
-            rewardedExamIds: [] // 기말고사 최초 정답 +50원 지급 완료된 문제 ID 목록
+            rewardedExamIds: [], // 기말고사 최초 정답 +50원 지급 완료된 문제 ID 목록
+            completedWorkbookIds: [], // 오늘 2+1 워크북 정복 완료 주제 ID 목록 (최초 +100원 보너스)
+            workbookCompletedDates: {} // { topicId: 'YYYY-MM-DD' }
         };
         let currentQuizIndex = 0;
         let selectedQuizOption = null;
@@ -4915,9 +6532,26 @@ async function insertStudyLog(subject, content, detail) {
             return `${y1}년 ${m1}월 ${d1}일 ~ ${y2}년 ${m2}월 ${d2}일`;
         }
 
+        function getAttendanceReasonLabel(reasonCode, reasonText) {
+            const codeMap = {
+                SICK: '질병/감기(병결)',
+                EXPERIENCE: '체험/가정학습',
+                FAMILY: '경조사/가족일',
+                CUSTOM: '기타 사유'
+            };
+            const codeLabel = codeMap[reasonCode] || '';
+            const detail = (reasonText || '').trim();
+            if (detail && codeLabel && reasonCode !== 'CUSTOM') {
+                return `${codeLabel} - ${detail}`;
+            }
+            return detail || codeLabel;
+        }
+
         function getWeeklyHabitStats(weekDays) {
             let onTimeCount = 0;
             let lateCount = 0;
+            let earlyLeaveCount = 0;
+            let absentCount = 0;
             let holidayCount = 0;
             let studyCount = 0;
 
@@ -4927,13 +6561,15 @@ async function insertStudyLog(subject, content, detail) {
                 if (rec) {
                     if (rec.attendance === 'ON_TIME') onTimeCount++;
                     else if (rec.attendance === 'LATE') lateCount++;
+                    else if (rec.attendance === 'EARLY_LEAVE') earlyLeaveCount++;
+                    else if (rec.attendance === 'ABSENT') absentCount++;
                     else if (rec.attendance === 'HOLIDAY') holidayCount++;
 
                     if (rec.evening_study === true) studyCount++;
                 }
             });
 
-            return { onTimeCount, lateCount, holidayCount, studyCount };
+            return { onTimeCount, lateCount, earlyLeaveCount, absentCount, holidayCount, studyCount };
         }
 
         function changeHabitWeek(delta) {
@@ -4972,7 +6608,13 @@ async function insertStudyLog(subject, content, detail) {
                 if (rec) {
                     if (rec.attendance === 'ON_TIME') badgesHtml += '<span title="정상 등교">☀️</span>';
                     else if (rec.attendance === 'LATE') badgesHtml += '<span title="지각">⏰</span>';
-                    else if (rec.attendance === 'HOLIDAY') badgesHtml += '<span title="휴일/주말">🏖️</span>';
+                    else if (rec.attendance === 'EARLY_LEAVE') {
+                        const earlyInfo = getAttendanceReasonLabel(rec.attendance_reason, rec.attendance_reason_text);
+                        badgesHtml += `<span title="조퇴${earlyInfo ? ` (${escapeHtml(earlyInfo)})` : ''}">🚪</span>`;
+                    } else if (rec.attendance === 'ABSENT') {
+                        const absInfo = getAttendanceReasonLabel(rec.attendance_reason, rec.attendance_reason_text);
+                        badgesHtml += `<span title="결석${absInfo ? ` (${escapeHtml(absInfo)})` : ''}">🚫</span>`;
+                    } else if (rec.attendance === 'HOLIDAY') badgesHtml += '<span title="휴일/주말">🏖️</span>';
 
                     const studyInfo = getStudyStatusInfo(rec.evening_study);
                     if (studyInfo) {
@@ -5034,6 +6676,8 @@ async function insertStudyLog(subject, content, detail) {
                         <span style="color:#cbd5e1;">·</span>
                         <strong>☀️ 정상 등교 <span style="color:#059669;">${weekStats.onTimeCount}일</span></strong>
                         ${weekStats.lateCount > 0 ? `<span style="color:#cbd5e1;">·</span> <strong>⏰ 지각 <span style="color:#ef4444;">${weekStats.lateCount}일</span></strong>` : ''}
+                        ${weekStats.earlyLeaveCount > 0 ? `<span style="color:#cbd5e1;">·</span> <strong>🚪 조퇴 <span style="color:#f97316;">${weekStats.earlyLeaveCount}일</span></strong>` : ''}
+                        ${weekStats.absentCount > 0 ? `<span style="color:#cbd5e1;">·</span> <strong>🚫 결석 <span style="color:#dc2626;">${weekStats.absentCount}일</span></strong>` : ''}
                     </div>
 
                     <!-- 주간 7일 스트립 -->
@@ -5041,7 +6685,7 @@ async function insertStudyLog(subject, content, detail) {
                         ${daysHtml}
                     </div>
                     <div style="font-size:11px; color:#888; text-align:center; margin-top:10px;">
-                        ☀️ 정상등교 · ⏰ 지각 · 🏖️ 주말/휴일 · 📖 저녁공부 · 📝 수행평가 · 🤒 질병 · ✈️ 여행 · 💤 휴식 · 💌 응원
+                        ☀️ 정상등교 · ⏰ 지각 · 🚪 조퇴 · 🚫 결석 · 🏖️ 주말/휴일 · 📖 저녁공부 · 📝 수행평가 · 🤒 질병 · ✈️ 여행 · 💤 휴식 · 💌 응원
                     </div>
                 </div>
             `;
@@ -6485,6 +8129,13 @@ async function insertStudyLog(subject, content, detail) {
                                 <a href="hanmun_final_workbook.html" target="_blank" rel="noopener" class="exam-wb-link hanmun">📜 한문 워크북</a>
                             </div>
                         </div>
+                        <div class="exam-workbook-bar" style="margin:0 0 12px; padding:8px 11px; border-radius:11px; background:#eff6ff; border:1.5px solid #93c5fd;">
+                            <span class="exam-wb-label" style="color:#1e3a8a;">📊 아람 학습 데이터 분석표 &amp; 오늘 2+1 워크북 (실시간 A4 인쇄)</span>
+                            <div class="exam-wb-links">
+                                <button type="button" class="exam-wb-link report-print-chip" onclick="printExamAnalysisReport(true)">🖨️ 📊 정밀 분석표 (약점·사각지대) A4</button>
+                                <button type="button" class="exam-wb-link wb-print-chip" onclick="printDailyWorkbookFromDad()">🖨️ 📓 오늘 2+1 맞춤 워크북 A4</button>
+                            </div>
+                        </div>
                         <div class="exam-workbook-bar" style="margin:0 0 12px; padding:8px 11px; border-radius:11px; background:#fff7ed; border:1px solid #fdba74;">
                             <span class="exam-wb-label" style="color:#c2410c;">🔥 D-1 시험 전날 1장 필승 요약 인쇄 (아람 오답 포함)</span>
                             <div class="exam-wb-links">
@@ -6687,16 +8338,16 @@ async function insertStudyLog(subject, content, detail) {
                             <span style="font-size:11px; font-weight:normal; color:#dc2626;">사유 유형과 상세 내용을 기록해주세요</span>
                         </div>
                         <div class="habit-toggle-grid" style="grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); margin-bottom:10px;">
-                            <button type="button" class="habit-toggle-btn ${draftAttendanceReason === 'SICK' ? 'active-absent' : ''}" onclick="setAttendanceReason('SICK')">
+                            <button type="button" class="habit-toggle-btn ${draftAttendanceReason === 'SICK' ? (draftAttendance === 'EARLY_LEAVE' ? 'active-early' : 'active-absent') : ''}" onclick="setAttendanceReason('SICK')">
                                 <span>🤒</span> 질병/감기 (병결)
                             </button>
-                            <button type="button" class="habit-toggle-btn ${draftAttendanceReason === 'EXPERIENCE' ? 'active-absent' : ''}" onclick="setAttendanceReason('EXPERIENCE')">
+                            <button type="button" class="habit-toggle-btn ${draftAttendanceReason === 'EXPERIENCE' ? (draftAttendance === 'EARLY_LEAVE' ? 'active-early' : 'active-absent') : ''}" onclick="setAttendanceReason('EXPERIENCE')">
                                 <span>✈️</span> 체험/가정학습
                             </button>
-                            <button type="button" class="habit-toggle-btn ${draftAttendanceReason === 'FAMILY' ? 'active-absent' : ''}" onclick="setAttendanceReason('FAMILY')">
+                            <button type="button" class="habit-toggle-btn ${draftAttendanceReason === 'FAMILY' ? (draftAttendance === 'EARLY_LEAVE' ? 'active-early' : 'active-absent') : ''}" onclick="setAttendanceReason('FAMILY')">
                                 <span>💐</span> 경조사/가족일
                             </button>
-                            <button type="button" class="habit-toggle-btn ${draftAttendanceReason === 'CUSTOM' ? 'active-absent' : ''}" onclick="setAttendanceReason('CUSTOM')">
+                            <button type="button" class="habit-toggle-btn ${draftAttendanceReason === 'CUSTOM' ? (draftAttendance === 'EARLY_LEAVE' ? 'active-early' : 'active-absent') : ''}" onclick="setAttendanceReason('CUSTOM')">
                                 <span>✏️</span> 기타 사유
                             </button>
                         </div>
@@ -6855,6 +8506,18 @@ async function insertStudyLog(subject, content, detail) {
                                 <div class="habit-stat-label">⏰ 지각</div>
                                 <div class="habit-stat-value" style="color:#ef4444;">${stats.lateCount}일</div>
                             </div>
+                            ${stats.earlyLeaveCount > 0 ? `
+                            <div class="habit-stat-badge">
+                                <div class="habit-stat-label">🚪 조퇴</div>
+                                <div class="habit-stat-value" style="color:#f97316;">${stats.earlyLeaveCount}일</div>
+                            </div>
+                            ` : ''}
+                            ${stats.absentCount > 0 ? `
+                            <div class="habit-stat-badge">
+                                <div class="habit-stat-label">🚫 결석</div>
+                                <div class="habit-stat-value" style="color:#dc2626;">${stats.absentCount}일</div>
+                            </div>
+                            ` : ''}
                             <div class="habit-stat-badge highlight">
                                 <div class="habit-stat-label">📖 저녁 공부 완료</div>
                                 <div class="habit-stat-value" style="color:#6366f1;">${stats.studyCount}일</div>
@@ -7045,7 +8708,7 @@ async function insertStudyLog(subject, content, detail) {
                     </div>
                 `;
             } else if (todayRecord && todayRecord.attendance === 'EARLY_LEAVE') {
-                let earlyReason = todayRecord.attendance_reason_text || (todayRecord.attendance_reason === 'SICK' ? '병원 진료/질병' : '');
+                let earlyReason = getAttendanceReasonLabel(todayRecord.attendance_reason, todayRecord.attendance_reason_text);
                 attendanceHtml = `
                     <div class="child-item-box late" style="border-left-color:#f97316;">
                         <div class="child-item-icon">🚪</div>
@@ -7056,7 +8719,7 @@ async function insertStudyLog(subject, content, detail) {
                     </div>
                 `;
             } else if (todayRecord && todayRecord.attendance === 'ABSENT') {
-                let absReason = todayRecord.attendance_reason_text || (todayRecord.attendance_reason === 'SICK' ? '질병/감기(병결)' : (todayRecord.attendance_reason === 'EXPERIENCE' ? '체험학습' : ''));
+                let absReason = getAttendanceReasonLabel(todayRecord.attendance_reason, todayRecord.attendance_reason_text);
                 attendanceHtml = `
                     <div class="child-item-box late" style="border-left-color:#ef4444; background:#fef2f2;">
                         <div class="child-item-icon">🚫</div>
@@ -7221,7 +8884,13 @@ async function insertStudyLog(subject, content, detail) {
                 if (rec) {
                     if (rec.attendance === 'ON_TIME') badgesHtml += '<span title="정상 등교">☀️</span>';
                     else if (rec.attendance === 'LATE') badgesHtml += '<span title="지각">⏰</span>';
-                    else if (rec.attendance === 'HOLIDAY') badgesHtml += '<span title="휴일/주말">🏖️</span>';
+                    else if (rec.attendance === 'EARLY_LEAVE') {
+                        const earlyInfo = getAttendanceReasonLabel(rec.attendance_reason, rec.attendance_reason_text);
+                        badgesHtml += `<span title="조퇴${earlyInfo ? ` (${escapeHtml(earlyInfo)})` : ''}">🚪</span>`;
+                    } else if (rec.attendance === 'ABSENT') {
+                        const absInfo = getAttendanceReasonLabel(rec.attendance_reason, rec.attendance_reason_text);
+                        badgesHtml += `<span title="결석${absInfo ? ` (${escapeHtml(absInfo)})` : ''}">🚫</span>`;
+                    } else if (rec.attendance === 'HOLIDAY') badgesHtml += '<span title="휴일/주말">🏖️</span>';
 
                     const studyInfo = getStudyStatusInfo(rec.evening_study);
                     if (studyInfo) {
@@ -7261,7 +8930,7 @@ async function insertStudyLog(subject, content, detail) {
             html += `
                     </div>
                     <div style="font-size:11px; color:#888; text-align:center; margin-top:10px;">
-                        ☀️ 정상등교 · ⏰ 지각 · 🏖️ 주말/휴일 · 📖 저녁공부 · 📝 수행평가 · 🤒 질병 · ✈️ 여행 · 💤 휴식 · 💌 응원 · 🗓️ 주요일정
+                        ☀️ 정상등교 · ⏰ 지각 · 🚪 조퇴 · 🚫 결석 · 🏖️ 주말/휴일 · 📖 저녁공부 · 📝 수행평가 · 🤒 질병 · ✈️ 여행 · 💤 휴식 · 💌 응원 · 🗓️ 주요일정
                     </div>
                 </div>
             `;
@@ -7272,6 +8941,8 @@ async function insertStudyLog(subject, content, detail) {
             const prefix = `${year}-${String(month + 1).padStart(2, '0')}`;
             let onTimeCount = 0;
             let lateCount = 0;
+            let earlyLeaveCount = 0;
+            let absentCount = 0;
             let holidayCount = 0;
             let studyCount = 0;
 
@@ -7280,13 +8951,15 @@ async function insertStudyLog(subject, content, detail) {
                     const rec = habitRecordsMap[dateStr];
                     if (rec.attendance === 'ON_TIME') onTimeCount++;
                     else if (rec.attendance === 'LATE') lateCount++;
+                    else if (rec.attendance === 'EARLY_LEAVE') earlyLeaveCount++;
+                    else if (rec.attendance === 'ABSENT') absentCount++;
                     else if (rec.attendance === 'HOLIDAY') holidayCount++;
 
                     if (rec.evening_study === true) studyCount++;
                 }
             });
 
-            return { onTimeCount, lateCount, holidayCount, studyCount };
+            return { onTimeCount, lateCount, earlyLeaveCount, absentCount, holidayCount, studyCount };
         }
 
         function calculateStudyStreak() {
@@ -7813,26 +9486,47 @@ async function insertStudyLog(subject, content, detail) {
             renderHabitSection();
         }
 
+        function syncHabitTextInputsToDraft() {
+            const attendInput = document.getElementById('attendance-reason-input');
+            if (attendInput) draftAttendanceReasonText = attendInput.value;
+            const reasonInput = document.getElementById('habit-reason-text');
+            if (reasonInput) draftReasonText = reasonInput.value;
+            const memoInput = document.getElementById('habit-memo-input');
+            if (memoInput) draftMemo = memoInput.value;
+        }
+
         function setHabitAttendance(val) {
+            syncHabitTextInputsToDraft();
             if (draftAttendance === val) {
                 draftAttendance = null;
                 draftAttendanceReason = null;
                 draftAttendanceReasonText = '';
             } else {
                 draftAttendance = val;
-                if ((val === 'ABSENT' || val === 'EARLY_LEAVE') && !draftAttendanceReason) {
-                    draftAttendanceReason = 'SICK'; // 기본값: 질병/감기(병결)
+                if (val === 'ABSENT' || val === 'EARLY_LEAVE') {
+                    if (!draftAttendanceReason) {
+                        draftAttendanceReason = 'SICK'; // 기본값: 질병/감기(병결)
+                    }
+                } else {
+                    draftAttendanceReason = null;
+                    draftAttendanceReasonText = '';
                 }
             }
             renderHabitSection();
         }
 
         function setAttendanceReason(val) {
+            syncHabitTextInputsToDraft();
             draftAttendanceReason = (draftAttendanceReason === val) ? null : val;
             renderHabitSection();
+            if (draftAttendanceReason === 'CUSTOM') {
+                const input = document.getElementById('attendance-reason-input');
+                if (input) input.focus();
+            }
         }
 
         function setHabitEveningStudy(val) {
+            syncHabitTextInputsToDraft();
             if (draftEveningStudy === val) {
                 draftEveningStudy = null;
             } else {
@@ -7848,23 +9542,31 @@ async function insertStudyLog(subject, content, detail) {
         }
 
         function setHabitStudyAttitude(val) {
+            syncHabitTextInputsToDraft();
             draftStudyAttitude = (draftStudyAttitude === val) ? null : val;
             renderHabitSection();
         }
 
         function toggleFocusOnTime() {
+            syncHabitTextInputsToDraft();
             draftFocusOnTime = !draftFocusOnTime;
             renderHabitSection();
         }
 
         function toggleFocusDeep() {
+            syncHabitTextInputsToDraft();
             draftFocusDeep = !draftFocusDeep;
             renderHabitSection();
         }
 
         function setHabitAbsenceReason(val) {
+            syncHabitTextInputsToDraft();
             draftAbsenceReason = (draftAbsenceReason === val) ? null : val;
             renderHabitSection();
+            if (draftAbsenceReason === 'REST_CUSTOM') {
+                const input = document.getElementById('habit-reason-text');
+                if (input) input.focus();
+            }
         }
 
         // 과제 추가 / 토글 / 삭제
@@ -8001,13 +9703,19 @@ async function insertStudyLog(subject, content, detail) {
                 saveBtn.innerText = "저장 중... ⏳";
             }
 
-            const memoVal = (document.getElementById('habit-memo-input')?.value || draftMemo || '').trim();
-            const reasonVal = (document.getElementById('habit-reason-text')?.value || draftReasonText || '').trim();
-            const attendReasonTextVal = (document.getElementById('attendance-reason-input')?.value || draftAttendanceReasonText || '').trim();
+            const memoEl = document.getElementById('habit-memo-input');
+            const reasonEl = document.getElementById('habit-reason-text');
+            const attendReasonEl = document.getElementById('attendance-reason-input');
+            const memoVal = (memoEl ? memoEl.value : (draftMemo || '')).trim();
+            const reasonVal = (reasonEl ? reasonEl.value : (draftReasonText || '')).trim();
+            const isAbsentOrEarly = (draftAttendance === 'ABSENT' || draftAttendance === 'EARLY_LEAVE');
+            const attendReasonTextVal = isAbsentOrEarly
+                ? (attendReasonEl ? attendReasonEl.value : (draftAttendanceReasonText || '')).trim()
+                : '';
 
             const detailObj = {
                 attendance: draftAttendance,
-                attendance_reason: draftAttendanceReason,
+                attendance_reason: isAbsentOrEarly ? draftAttendanceReason : null,
                 attendance_reason_text: attendReasonTextVal,
                 evening_study: draftEveningStudy,
                 study_attitude: draftStudyAttitude,
@@ -8098,7 +9806,13 @@ async function insertStudyLog(subject, content, detail) {
             let attendanceText = '기록 없음 (미체크)';
             if (rec && rec.attendance === 'ON_TIME') attendanceText = '☀️ 정상 등교 (지각 안 함 ✨)';
             else if (rec && rec.attendance === 'LATE') attendanceText = '⏰ 지각함';
-            else if (rec && rec.attendance === 'HOLIDAY') attendanceText = '🏖️ 주말 / 휴일';
+            else if (rec && rec.attendance === 'EARLY_LEAVE') {
+                const earlyReason = getAttendanceReasonLabel(rec.attendance_reason, rec.attendance_reason_text);
+                attendanceText = `🚪 조퇴함${earlyReason ? ` (${escapeHtml(earlyReason)})` : ''}`;
+            } else if (rec && rec.attendance === 'ABSENT') {
+                const absReason = getAttendanceReasonLabel(rec.attendance_reason, rec.attendance_reason_text);
+                attendanceText = `🚫 결석함${absReason ? ` (${escapeHtml(absReason)})` : ''}`;
+            } else if (rec && rec.attendance === 'HOLIDAY') attendanceText = '🏖️ 주말 / 휴일';
 
             let studyText = '기록 없음 (미체크)';
             const dayStudyInfo = rec ? getStudyStatusInfo(rec.evening_study) : null;
