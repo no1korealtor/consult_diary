@@ -1882,22 +1882,6 @@
           <button id="closeInstallBtn" class="tracker-close-btn" aria-label="닫기">✕</button>
         </div>
 
-        <!-- 0) 안드로이드 전용 앱 (APK 파일) 직접 설치 박스 -->
-        <div class="apk-download-box">
-          <div class="apk-box-header">
-            <span class="apk-icon">🤖</span>
-            <div class="apk-header-texts">
-              <span class="apk-title">안드로이드 전용 앱 (APK) 직접 설치</span>
-              <span class="apk-sub">주소창 없는 100% 전체화면 · 서버 실시간 연동</span>
-            </div>
-          </div>
-          <a href="/rosary.apk" download="holy_rosary.apk" class="apk-download-btn">
-            <span>📥</span>
-            <span>전용 앱(APK) 다운로드 (6MB)</span>
-          </a>
-          <span class="apk-tip">💡 다운로드 후 상단 알림창의 파일을 눌러 [설치]하시면 바탕화면에 전용 앱이 생깁니다.</span>
-        </div>
-
         <!-- 1) 원터치 즉시 추가 버튼 (브라우저가 실제로 지원할 때만 노출) -->
         <div id="nativeInstallBox" class="native-install-box" style="display: none;">
           <button id="btnDoNativeInstall" class="install-main-cta-btn">
@@ -4080,7 +4064,8 @@ class RosaryApp {
     };
 
     this.deferredInstallPrompt = null;
-    this.isStandalone = (typeof window.matchMedia === "function" && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+    this.isAndroidNativeApp = Boolean(window.AndroidSpeech || window.AndroidTts);
+    this.isStandalone = this.isAndroidNativeApp || (typeof window.matchMedia === "function" && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
     this.currentView = "intro";
     this.currentHistoryTab = "dm";
     this.bgmCtx = null;
