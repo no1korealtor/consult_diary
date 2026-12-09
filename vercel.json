@@ -2,23 +2,77 @@
   "redirects": [
     {
       "source": "/",
-      "destination": "/login.html",
+      "destination": "https://no1korealtor.github.io/",
       "permanent": false
     },
     {
       "source": "/index.html",
-      "destination": "/login.html",
+      "destination": "https://no1korealtor.github.io/",
+      "permanent": false
+    },
+    {
+      "source": "/login.html",
+      "destination": "https://no1korealtor.github.io/",
+      "permanent": false
+    },
+    {
+      "source": "/study",
+      "destination": "https://no1korealtor.github.io/study-app/",
+      "permanent": false
+    },
+    {
+      "source": "/study.html",
+      "destination": "https://no1korealtor.github.io/study-app/study.html",
+      "permanent": false
+    },
+    {
+      "source": "/english_workbook.html",
+      "destination": "https://no1korealtor.github.io/study-app/english_workbook.html",
+      "permanent": false
+    },
+    {
+      "source": "/math_workbook.html",
+      "destination": "https://no1korealtor.github.io/study-app/math_workbook.html",
+      "permanent": false
+    },
+    {
+      "source": "/hanmun_final_workbook.html",
+      "destination": "https://no1korealtor.github.io/study-app/hanmun_final_workbook.html",
       "permanent": false
     }
   ],
   "rewrites": [
     {
       "source": "/rosary",
-      "destination": "/rosary.html"
+      "destination": "https://no1korealtor.github.io/rosary-app/rosary.html"
+    },
+    {
+      "source": "/rosary.html",
+      "destination": "https://no1korealtor.github.io/rosary-app/rosary.html"
+    },
+    {
+      "source": "/rosary.css",
+      "destination": "https://no1korealtor.github.io/rosary-app/rosary.css"
+    },
+    {
+      "source": "/rosary-manifest.json",
+      "destination": "https://no1korealtor.github.io/rosary-app/rosary-manifest.json"
+    },
+    {
+      "source": "/rosary-sw.js",
+      "destination": "https://no1korealtor.github.io/rosary-app/rosary-sw.js"
+    },
+    {
+      "source": "/icons/:path*",
+      "destination": "https://no1korealtor.github.io/rosary-app/icons/:path*"
     },
     {
       "source": "/privacy",
-      "destination": "/privacy.html"
+      "destination": "https://no1korealtor.github.io/rosary-app/privacy.html"
+    },
+    {
+      "source": "/privacy.html",
+      "destination": "https://no1korealtor.github.io/rosary-app/privacy.html"
     }
   ],
   "headers": [
@@ -32,15 +86,6 @@
         {
           "key": "Service-Worker-Allowed",
           "value": "/"
-        }
-      ]
-    },
-    {
-      "source": "/guide.html",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-cache, no-store, must-revalidate"
         }
       ]
     },
@@ -59,19 +104,6 @@
         {
           "key": "Cache-Control",
           "value": "no-cache, no-store, must-revalidate"
-        }
-      ]
-    },
-    {
-      "source": "/rosary.apk",
-      "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/vnd.android.package-archive"
-        },
-        {
-          "key": "Content-Disposition",
-          "value": "attachment; filename=\"holy_rosary.apk\""
         }
       ]
     }
