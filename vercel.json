@@ -1,121 +1,131 @@
 {
-  "redirects": [
-    {
-      "source": "/",
-      "destination": "https://no1korealtor.github.io/",
-      "permanent": false
-    },
-    {
-      "source": "/index.html",
-      "destination": "https://no1korealtor.github.io/",
-      "permanent": false
-    },
-    {
-      "source": "/login.html",
-      "destination": "https://no1korealtor.github.io/",
-      "permanent": false
-    },
-    {
-      "source": "/study",
-      "destination": "https://no1korealtor.github.io/study-app/",
-      "permanent": false
-    },
-    {
-      "source": "/study.html",
-      "destination": "https://no1korealtor.github.io/study-app/study.html",
-      "permanent": false
-    },
-    {
-      "source": "/english_workbook.html",
-      "destination": "https://no1korealtor.github.io/study-app/english_workbook.html",
-      "permanent": false
-    },
-    {
-      "source": "/math_workbook.html",
-      "destination": "https://no1korealtor.github.io/study-app/math_workbook.html",
-      "permanent": false
-    },
-    {
-      "source": "/hanmun_final_workbook.html",
-      "destination": "https://no1korealtor.github.io/study-app/hanmun_final_workbook.html",
-      "permanent": false
-    },
-    {
-      "source": "/guide.html",
-      "destination": "https://no1korealtor.github.io/showing-note/guide.html",
-      "permanent": false
-    },
-    {
-      "source": "/showing-guide.html",
-      "destination": "https://no1korealtor.github.io/showing-note/guide.html",
-      "permanent": false
-    }
-  ],
-  "rewrites": [
-    {
-      "source": "/rosary",
-      "destination": "https://no1korealtor.github.io/rosary-app/rosary.html"
-    },
-    {
-      "source": "/rosary.html",
-      "destination": "https://no1korealtor.github.io/rosary-app/rosary.html"
-    },
-    {
-      "source": "/rosary.css",
-      "destination": "https://no1korealtor.github.io/rosary-app/rosary.css"
-    },
-    {
-      "source": "/rosary-manifest.json",
-      "destination": "https://no1korealtor.github.io/rosary-app/rosary-manifest.json"
-    },
-    {
-      "source": "/rosary-sw.js",
-      "destination": "https://no1korealtor.github.io/rosary-app/rosary-sw.js"
-    },
-    {
-      "source": "/icons/:path*",
-      "destination": "https://no1korealtor.github.io/rosary-app/icons/:path*"
-    },
-    {
-      "source": "/privacy",
-      "destination": "https://no1korealtor.github.io/rosary-app/privacy.html"
-    },
-    {
-      "source": "/privacy.html",
-      "destination": "https://no1korealtor.github.io/rosary-app/privacy.html"
-    }
-  ],
-  "headers": [
-    {
-      "source": "/rosary-sw.js",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-cache, no-store, must-revalidate"
-        },
-        {
-          "key": "Service-Worker-Allowed",
-          "value": "/"
-        }
-      ]
-    },
-    {
-      "source": "/rosary",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-cache, no-store, must-revalidate"
-        }
-      ]
-    },
-    {
-      "source": "/rosary.html",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-cache, no-store, must-revalidate"
-        }
-      ]
-    }
-  ]
+    "redirects":  [
+                      {
+                          "source":  "/",
+                          "destination":  "https://no1korealtor.github.io/",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/index.html",
+                          "destination":  "https://no1korealtor.github.io/",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/login.html",
+                          "destination":  "https://no1korealtor.github.io/",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/study",
+                          "destination":  "https://no1korealtor.github.io/study-app/",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/study.html",
+                          "destination":  "https://no1korealtor.github.io/study-app/study.html",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/english_workbook.html",
+                          "destination":  "https://no1korealtor.github.io/study-app/english_workbook.html",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/math_workbook.html",
+                          "destination":  "https://no1korealtor.github.io/study-app/math_workbook.html",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/hanmun_final_workbook.html",
+                          "destination":  "https://no1korealtor.github.io/study-app/hanmun_final_workbook.html",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/guide.html",
+                          "destination":  "https://no1korealtor.github.io/showing-note/guide.html",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/showing-guide.html",
+                          "destination":  "https://no1korealtor.github.io/showing-note/guide.html",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/harmonica",
+                          "destination":  "https://no1korealtor.github.io/harmonica-app/",
+                          "permanent":  false
+                      },
+                      {
+                          "source":  "/harmonica.html",
+                          "destination":  "https://no1korealtor.github.io/harmonica-app/harmonica.html",
+                          "permanent":  false
+                      }
+                  ],
+    "rewrites":  [
+                     {
+                         "source":  "/rosary",
+                         "destination":  "https://no1korealtor.github.io/rosary-app/rosary.html"
+                     },
+                     {
+                         "source":  "/rosary.html",
+                         "destination":  "https://no1korealtor.github.io/rosary-app/rosary.html"
+                     },
+                     {
+                         "source":  "/rosary.css",
+                         "destination":  "https://no1korealtor.github.io/rosary-app/rosary.css"
+                     },
+                     {
+                         "source":  "/rosary-manifest.json",
+                         "destination":  "https://no1korealtor.github.io/rosary-app/rosary-manifest.json"
+                     },
+                     {
+                         "source":  "/rosary-sw.js",
+                         "destination":  "https://no1korealtor.github.io/rosary-app/rosary-sw.js"
+                     },
+                     {
+                         "source":  "/icons/:path*",
+                         "destination":  "https://no1korealtor.github.io/rosary-app/icons/:path*"
+                     },
+                     {
+                         "source":  "/privacy",
+                         "destination":  "https://no1korealtor.github.io/rosary-app/privacy.html"
+                     },
+                     {
+                         "source":  "/privacy.html",
+                         "destination":  "https://no1korealtor.github.io/rosary-app/privacy.html"
+                     }
+                 ],
+    "headers":  [
+                    {
+                        "source":  "/rosary-sw.js",
+                        "headers":  [
+                                        {
+                                            "key":  "Cache-Control",
+                                            "value":  "no-cache, no-store, must-revalidate"
+                                        },
+                                        {
+                                            "key":  "Service-Worker-Allowed",
+                                            "value":  "/"
+                                        }
+                                    ]
+                    },
+                    {
+                        "source":  "/rosary",
+                        "headers":  [
+                                        {
+                                            "key":  "Cache-Control",
+                                            "value":  "no-cache, no-store, must-revalidate"
+                                        }
+                                    ]
+                    },
+                    {
+                        "source":  "/rosary.html",
+                        "headers":  [
+                                        {
+                                            "key":  "Cache-Control",
+                                            "value":  "no-cache, no-store, must-revalidate"
+                                        }
+                                    ]
+                    }
+                ]
 }
