@@ -1,0 +1,7 @@
+{
+  "name": "korealtorweb",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "reuni.kr/korealtor - 주거용 중개대상물 확인·설명서(Ⅰ) 공공데이터 자동 취합 및 과태료 예방 도구"
+}
