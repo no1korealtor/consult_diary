@@ -228,18 +228,16 @@ async function fetchVworldEndpoint(vworldKey, endpoint, paramsObj = {}) {
       Object.entries(paramsObj).map(([k, v]) => [k, String(v)])
     ),
   });
-  const url = `${VWORLD_BASE}/${endpoint}?${params.toString()}`;
-  const res = await fetchWithTimeout(
-    url,
-    {
-      headers: {
-        Referer: VWORLD_DOMAIN,
-        "User-Agent": "Mozilla/5.0",
-      },
-    },
-    9000
-  );
-  return res;
+  const headers = {
+    Referer: VWORLD_DOMAIN,
+    "User-Agent": "Mozilla/5.0",
+  };
+  const httpsUrl = `${VWORLD_BASE}/${endpoint}?${params.toString()}`;
+  const res = await fetchWithTimeout(httpsUrl, { headers }, 9000);
+  if (res.ok && res.data) return res;
+  // HTTPS 인증서 체인/네트워크 오류 시 HTTP 자동 폴백
+  const httpUrl = httpsUrl.replace(/^https:/, "http:");
+  return fetchWithTimeout(httpUrl, { headers }, 9000);
 }
 
 function extractVworldList(data, rootKey, nestedKey = null) {
@@ -1714,6 +1712,16 @@ export default async function handler(req, res) {
         ldareg: ldaregData.totalCount,
         apartPrices: apartPriceRes.totalCount,
       },
+      ...(cleanStr(q.debug) === "1"
+        ? {
+            debug: {
+              region: process.env.VERCEL_REGION || "local",
+              ladfrl: { ok: ladfrlRes.ok, status: ladfrlRes.status, error: ladfrlRes.error || null, raw: ladfrlRes.raw || null, keys: ladfrlRes.data ? Object.keys(ladfrlRes.data) : null },
+              landUse: { ok: landUseRes.ok, status: landUseRes.status, error: landUseRes.error || null },
+              ldareg: { ok: ldaregRes.ok, status: ldaregRes.status, error: ldaregRes.error || null },
+            },
+          }
+        : {}),
     });
   } catch (err) {
     return res.status(500).json({
