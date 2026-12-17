@@ -1324,6 +1324,127 @@ export default async function handler(req, res) {
 
   const q = req.query || {};
   const mode = cleanStr(q.mode) || "full";
+
+  // ── MODE = resolve: 주소 문자열(지번/도로명) → 19자리 PNU 및 법정동·지번 자동 변환 ──
+  if (mode === "resolve") {
+    const rawAddr = cleanStr(q.q || q.addr);
+    if (!rawAddr || rawAddr.length < 3) {
+      return res
+        .status(400)
+        .json({ ok: false, error: "변환할 주소(q)를 입력해 주세요." });
+    }
+
+    async function searchVworldAddress(queryText, category) {
+      const params = new URLSearchParams({
+        service: "search",
+        request: "search",
+        version: "2.0",
+        crs: "EPSG:4326",
+        size: "5",
+        page: "1",
+        query: queryText,
+        type: "address",
+        category,
+        format: "json",
+        errorformat: "json",
+        key: vworldKey,
+        domain: VWORLD_DOMAIN,
+      });
+      const url = `https://api.vworld.kr/req/search?${params.toString()}`;
+      const r = await fetchWithTimeout(
+        url,
+        { headers: { Referer: VWORLD_DOMAIN, "User-Agent": "Mozilla/5.0" } },
+        8000
+      );
+      if (r.ok && r.data?.response?.status === "OK") {
+        return asArray(r.data.response.result?.items);
+      }
+      return [];
+    }
+
+    function pnuToFields(pnuStr, parcelAddr = "", roadAddr = "") {
+      const pnuClean = cleanStr(pnuStr).replace(/[^0-9]/g, "");
+      if (pnuClean.length !== 19) return null;
+      return {
+        pnu: pnuClean,
+        sigunguCd: pnuClean.slice(0, 5),
+        bjdongCd: pnuClean.slice(5, 10),
+        mountain: pnuClean[10] === "2" ? "Y" : "N",
+        bun: String(Number(pnuClean.slice(11, 15))),
+        ji: String(Number(pnuClean.slice(15, 19))),
+        jibunAddr: cleanStr(parcelAddr),
+        roadAddr: cleanStr(roadAddr),
+      };
+    }
+
+    try {
+      let items = await searchVworldAddress(rawAddr, "parcel");
+      let resolved = null;
+      for (const it of items) {
+        const parsed = pnuToFields(
+          it.id,
+          it.address?.parcel || rawAddr,
+          it.address?.road || ""
+        );
+        if (parsed) {
+          resolved = parsed;
+          break;
+        }
+      }
+
+      if (!resolved) {
+        const roadItems = await searchVworldAddress(rawAddr, "road");
+        for (const it of roadItems) {
+          const direct = pnuToFields(
+            it.id,
+            it.address?.parcel || "",
+            it.address?.road || rawAddr
+          );
+          if (direct) {
+            resolved = direct;
+            break;
+          }
+          if (it.address?.parcel) {
+            const pItems = await searchVworldAddress(it.address.parcel, "parcel");
+            for (const pit of pItems) {
+              const parsed = pnuToFields(
+                pit.id,
+                pit.address?.parcel || it.address.parcel,
+                it.address?.road || pit.address?.road || ""
+              );
+              if (parsed) {
+                resolved = parsed;
+                break;
+              }
+            }
+            if (resolved) break;
+          }
+        }
+      }
+
+      if (!resolved) {
+        return res.status(200).json({
+          ok: false,
+          mode: "resolve",
+          error: "주소에 해당하는 필지(PNU)를 자동으로 찾지 못했습니다.",
+        });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        mode: "resolve",
+        resolved,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        ok: false,
+        mode: "resolve",
+        error: "주소 변환 중 오류가 발생했습니다.",
+        detail: err?.message || String(err),
+      });
+    }
+  }
+
   const sigunguCd = cleanStr(q.sigunguCd).replace(/[^0-9]/g, "");
   const bjdongCd = cleanStr(q.bjdongCd).replace(/[^0-9]/g, "");
   const bunRaw = cleanStr(q.bun).replace(/[^0-9]/g, "");
