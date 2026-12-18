@@ -214,6 +214,116 @@ async function fetchGovWithPlatFallback(govKey, endpoint, baseParams, platCandid
   return { ok: true, items: [], totalCount: 0, platGbCd: String(platCandidates[0]) };
 }
 
+async function fetchGovAllPages(
+  govKey,
+  endpoint,
+  baseParams,
+  platCandidates,
+  { maxPages = 50, concurrency = 8, maxTotalToPaginate = Infinity } = {}
+) {
+  const numOfRows = baseParams.numOfRows || 100;
+  const first = await fetchGovWithPlatFallback(
+    govKey,
+    endpoint,
+    { ...baseParams, numOfRows, pageNo: 1 },
+    platCandidates
+  );
+  if (!first.ok || first.items.length === 0) {
+    return { ...first, truncated: false };
+  }
+
+  const totalCount = first.totalCount;
+  if (totalCount <= first.items.length || totalCount > maxTotalToPaginate) {
+    return {
+      ...first,
+      truncated: first.items.length < totalCount,
+    };
+  }
+
+  // 국토교통부 건축물대장 API는 numOfRows 요청값과 무관하게 실제 최대 100건으로 제한할 수 있음
+  const pageSize = first.items.length;
+  const totalPages = Math.min(maxPages, Math.ceil(totalCount / pageSize));
+  const merged = [...first.items];
+
+  const remainingPages = [];
+  for (let p = 2; p <= totalPages; p++) {
+    remainingPages.push(p);
+  }
+
+  for (let i = 0; i < remainingPages.length; i += concurrency) {
+    const batch = remainingPages.slice(i, i + concurrency);
+    const results = await Promise.all(
+      batch.map((pageNo) =>
+        fetchGovEndpoint(govKey, endpoint, {
+          ...baseParams,
+          platGbCd: first.platGbCd,
+          numOfRows: pageSize,
+          pageNo,
+        })
+      )
+    );
+    for (const r of results) {
+      if (r.ok && r.items.length > 0) {
+        merged.push(...r.items);
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    items: merged,
+    totalCount,
+    platGbCd: first.platGbCd,
+    truncated: merged.length < totalCount,
+  };
+}
+
+async function fetchUnitExposArea(
+  govKey,
+  { sigunguCd, bjdongCd, platGbCd, bun, ji, dongNm, hoNm }
+) {
+  const effectiveDong =
+    dongNm && dongNm !== "(단일동)" ? cleanStr(dongNm) : undefined;
+  const hoNormalized = normalizeHoText(hoNm);
+  const hoDigits = normalizeHoDigits(hoNm);
+  const base = { sigunguCd, bjdongCd, bun, ji, numOfRows: 100 };
+  const plats = [String(platGbCd || "0")];
+
+  const hoCandidates = [];
+  if (hoNormalized) hoCandidates.push(hoNormalized);
+  if (hoDigits && hoDigits !== hoNormalized) hoCandidates.push(hoDigits);
+  if (hoNormalized && !hoNormalized.endsWith("호")) {
+    hoCandidates.push(`${hoNormalized}호`);
+  }
+
+  for (const hoCand of hoCandidates) {
+    const res = await fetchGovAllPages(
+      govKey,
+      "getBrExposPubuseAreaInfo",
+      { ...base, dongNm: effectiveDong, hoNm: hoCand },
+      plats,
+      { maxPages: 3, concurrency: 3 }
+    );
+    if (res.items.length > 0) {
+      return res.items;
+    }
+  }
+
+  // hoNm 매칭이 모두 0건이면 dongNm 전체로 안전 폴백 (최대 600건)
+  if (effectiveDong) {
+    const retryDong = await fetchGovAllPages(
+      govKey,
+      "getBrExposPubuseAreaInfo",
+      { ...base, dongNm: effectiveDong },
+      plats,
+      { maxPages: 6, concurrency: 6 }
+    );
+    return retryDong.items;
+  }
+
+  return [];
+}
+
 // ──────────────────────────────────────────────────────────────
 // V-World API 호출 (HTTPS + domain=http://localhost + Referer)
 // ──────────────────────────────────────────────────────────────
@@ -250,20 +360,104 @@ function extractVworldList(data, rootKey, nestedKey = null) {
   return { items, totalCount };
 }
 
-async function fetchVworldLatestYear(vworldKey, endpoint, rootKey, pnu, numOfRows = 100) {
+async function fetchVworldAllPages(
+  vworldKey,
+  endpoint,
+  rootKey,
+  nestedKey = null,
+  paramsObj = {},
+  { maxPages = 5, concurrency = 4 } = {}
+) {
+  const numOfRows = toNum(paramsObj.numOfRows, 1000);
+  const firstRes = await fetchVworldEndpoint(vworldKey, endpoint, {
+    ...paramsObj,
+    numOfRows,
+    pageNo: 1,
+  });
+  const firstList = extractVworldList(firstRes.data, rootKey, nestedKey);
+  if (firstList.items.length === 0 || firstList.totalCount <= firstList.items.length) {
+    return {
+      ok: firstRes.ok,
+      status: firstRes.status,
+      error: firstRes.error,
+      data: firstRes.data,
+      items: firstList.items,
+      totalCount: firstList.totalCount,
+    };
+  }
+
+  const pageSize = firstList.items.length;
+  const totalPages = Math.min(maxPages, Math.ceil(firstList.totalCount / pageSize));
+  const merged = [...firstList.items];
+  const remaining = [];
+  for (let p = 2; p <= totalPages; p++) remaining.push(p);
+
+  for (let i = 0; i < remaining.length; i += concurrency) {
+    const batch = remaining.slice(i, i + concurrency);
+    const results = await Promise.all(
+      batch.map((pageNo) =>
+        fetchVworldEndpoint(vworldKey, endpoint, {
+          ...paramsObj,
+          numOfRows: pageSize,
+          pageNo,
+        })
+      )
+    );
+    for (const r of results) {
+      const { items } = extractVworldList(r.data, rootKey, nestedKey);
+      if (items.length > 0) merged.push(...items);
+    }
+  }
+
+  return {
+    ok: firstRes.ok,
+    status: firstRes.status,
+    error: firstRes.error,
+    data: firstRes.data,
+    items: merged,
+    totalCount: firstList.totalCount,
+  };
+}
+
+async function fetchVworldLatestYear(
+  vworldKey,
+  endpoint,
+  rootKey,
+  pnu,
+  numOfRows = 100,
+  maxPages = 1
+) {
   const currentYear = new Date().getFullYear();
   const years = [currentYear, currentYear - 1, currentYear - 2];
 
   for (const yr of years) {
-    const res = await fetchVworldEndpoint(vworldKey, endpoint, {
-      pnu,
-      stdrYear: yr,
-      numOfRows,
-      pageNo: 1,
-    });
-    const { items, totalCount } = extractVworldList(res.data, rootKey);
-    if (items.length > 0) {
-      return { ok: true, items, totalCount, stdrYear: String(yr) };
+    const res =
+      maxPages > 1
+        ? await fetchVworldAllPages(
+            vworldKey,
+            endpoint,
+            rootKey,
+            null,
+            { pnu, stdrYear: yr, numOfRows },
+            { maxPages }
+          )
+        : await (async () => {
+            const r = await fetchVworldEndpoint(vworldKey, endpoint, {
+              pnu,
+              stdrYear: yr,
+              numOfRows,
+              pageNo: 1,
+            });
+            const list = extractVworldList(r.data, rootKey);
+            return { ...list };
+          })();
+    if (res.items.length > 0) {
+      return {
+        ok: true,
+        items: res.items,
+        totalCount: res.totalCount,
+        stdrYear: String(yr),
+      };
     }
   }
 
@@ -1267,6 +1461,7 @@ function buildUnitDirectory(exposItems, exposAreaItems, ldaregItems, apartPriceI
       flrGbCdNm: flrGb,
       isUnderground: isUg,
       mgmBldrgstPk: cleanStr(it.mgmBldrgstPk),
+      violBldYn: cleanStr(it.violBldYn).toUpperCase() === "Y" ? "Y" : "N",
     };
 
     // 소·중규모 건물은 초기 응답에 전유 상세를 미리 결합해 드롭다운 전환 0ms 달성
@@ -1483,93 +1678,63 @@ export default async function handler(req, res) {
           .status(400)
           .json({ ok: false, error: "조회할 호수(ho)를 지정해 주세요." });
       }
-      const hoNormalized = normalizeHoText(reqHo); // '호' 제거 (0건 방지)
-      const hoDigits = normalizeHoDigits(reqHo);
+      const reqFlrNo = cleanStr(q.flrNo);
+      const reqFlrGb = cleanStr(q.flrGbCdNm);
+      const reqMgmPk = cleanStr(q.mgmBldrgstPk);
+      const reqViol = cleanStr(q.violBldYn).toUpperCase() === "Y" ? "Y" : "N";
 
-      const [exposRes, areaByRaw, ldaregRes, apartPriceRes] = await Promise.all([
-        fetchGovEndpoint(govKey, "getBrExposInfo", {
+      // 참고: getBrExposInfo는 dongNm/hoNm 필터링을 지원하지 않으므로,
+      // 전유공용면적(getBrExposPubuseAreaInfo)의 dongNm+hoNm 정밀 필터링과
+      // mode=full에서 확보한 전유부 메타(flrNo/flrGbCdNm/mgmBldrgstPk/violBldYn)를 결합한다.
+      const [areaItems, ldaregRes, apartPriceRes] = await Promise.all([
+        fetchUnitExposArea(govKey, {
           sigunguCd,
           bjdongCd,
           platGbCd: requestedPlat,
           bun,
           ji,
-          numOfRows: 200,
-          dongNm: reqDong || undefined,
-          hoNm: hoNormalized || undefined,
+          dongNm: reqDong,
+          hoNm: reqHo,
         }),
-        fetchGovEndpoint(govKey, "getBrExposPubuseAreaInfo", {
-          sigunguCd,
-          bjdongCd,
-          platGbCd: requestedPlat,
-          bun,
-          ji,
-          numOfRows: 200,
-          dongNm: reqDong || undefined,
-          hoNm: hoNormalized || undefined,
-        }),
-        fetchVworldEndpoint(vworldKey, "ldaregList", {
-          pnu,
-          numOfRows: 1000,
-          pageNo: 1,
-        }),
+        fetchVworldAllPages(
+          vworldKey,
+          "ldaregList",
+          "ldaregVOList",
+          "ldaregVOList",
+          { pnu, numOfRows: 1000 },
+          { maxPages: 5 }
+        ),
         fetchVworldLatestYear(
           vworldKey,
           "getApartHousingPriceAttr",
           "apartHousingPrices",
           pnu,
-          1000
+          1000,
+          5
         ),
       ]);
 
-      let areaItems = areaByRaw.items;
-      // hoNm 파라미터가 공백/'호' 차이로 0건인 경우 숫자만 또는 dongNm 전체로 안전 폴백
-      if (areaItems.length === 0 && hoDigits && hoDigits !== hoNormalized) {
-        const retryDigits = await fetchGovEndpoint(
-          govKey,
-          "getBrExposPubuseAreaInfo",
-          {
-            sigunguCd,
-            bjdongCd,
-            platGbCd: requestedPlat,
-            bun,
-            ji,
-            numOfRows: 200,
-            dongNm: reqDong || undefined,
-            hoNm: hoDigits,
-          }
-        );
-        areaItems = retryDigits.items;
-      }
-      if (areaItems.length === 0) {
-        const retryDong = await fetchGovEndpoint(
-          govKey,
-          "getBrExposPubuseAreaInfo",
-          {
-            sigunguCd,
-            bjdongCd,
-            platGbCd: requestedPlat,
-            bun,
-            ji,
-            numOfRows: 1000,
-            dongNm: reqDong || undefined,
-          }
-        );
-        areaItems = retryDong.items;
-      }
-
-      const ldaregItems = extractVworldList(
-        ldaregRes.data,
-        "ldaregVOList",
-        "ldaregVOList"
-      ).items;
+      const syntheticExpos =
+        reqMgmPk || reqFlrNo || reqFlrGb
+          ? [
+              {
+                dongNm: reqDong,
+                hoNm: reqHo,
+                flrNo: reqFlrNo,
+                flrGbCdNm: reqFlrGb,
+                mgmBldrgstPk: reqMgmPk,
+                violBldYn: reqViol,
+              },
+            ]
+          : [];
 
       const selectedUnit = matchUnitDetails({
         dongNm: reqDong,
         hoNm: reqHo,
         isUndergroundHint: reqIsUg,
-        exposItems: exposRes.items,
+        exposItems: syntheticExpos,
         exposAreaItems: areaItems,
-        ldaregItems,
+        ldaregItems: ldaregRes.items,
         apartPriceItems: apartPriceRes.items,
       });
 
@@ -1599,11 +1764,12 @@ export default async function handler(req, res) {
       apartPriceRes,
       indvdHouseRes,
     ] = await Promise.all([
-      fetchGovWithPlatFallback(
+      fetchGovAllPages(
         govKey,
         "getBrTitleInfo",
         { ...baseGov, numOfRows: 100 },
-        platCandidates
+        platCandidates,
+        { maxPages: 5, concurrency: 5 }
       ),
       fetchGovWithPlatFallback(
         govKey,
@@ -1616,23 +1782,26 @@ export default async function handler(req, res) {
         platGbCd: requestedPlat,
         numOfRows: 20,
       }),
-      fetchGovWithPlatFallback(
+      fetchGovAllPages(
         govKey,
         "getBrExposInfo",
-        { ...baseGov, numOfRows: 1000 },
-        platCandidates
+        { ...baseGov, numOfRows: 100 },
+        platCandidates,
+        { maxPages: 50, concurrency: 10 }
       ),
-      fetchGovWithPlatFallback(
+      fetchGovAllPages(
         govKey,
         "getBrExposPubuseAreaInfo",
-        { ...baseGov, numOfRows: 500 },
-        platCandidates
+        { ...baseGov, numOfRows: 100 },
+        platCandidates,
+        { maxPages: 5, concurrency: 5, maxTotalToPaginate: 500 }
       ),
-      fetchGovWithPlatFallback(
+      fetchGovAllPages(
         govKey,
         "getBrFlrOulnInfo",
-        { ...baseGov, numOfRows: 200 },
-        platCandidates
+        { ...baseGov, numOfRows: 100 },
+        platCandidates,
+        { maxPages: 5, concurrency: 5 }
       ),
       fetchVworldEndpoint(vworldKey, "ladfrlList", {
         pnu,
@@ -1651,11 +1820,14 @@ export default async function handler(req, res) {
         pnu,
         50
       ),
-      fetchVworldEndpoint(vworldKey, "ldaregList", {
-        pnu,
-        numOfRows: 1000,
-        pageNo: 1,
-      }),
+      fetchVworldAllPages(
+        vworldKey,
+        "ldaregList",
+        "ldaregVOList",
+        "ldaregVOList",
+        { pnu, numOfRows: 1000 },
+        { maxPages: 5 }
+      ),
       fetchVworldLatestYear(
         vworldKey,
         "getIndvdLandPriceAttr",
@@ -1668,7 +1840,8 @@ export default async function handler(req, res) {
         "getApartHousingPriceAttr",
         "apartHousingPrices",
         pnu,
-        1000
+        1000,
+        5
       ),
       fetchVworldLatestYear(
         vworldKey,
@@ -1685,11 +1858,10 @@ export default async function handler(req, res) {
       "ladfrlVOList"
     ).items;
     const landUseItems = extractVworldList(landUseRes.data, "landUses").items;
-    const ldaregData = extractVworldList(
-      ldaregRes.data,
-      "ldaregVOList",
-      "ldaregVOList"
-    );
+    const ldaregData = {
+      items: ldaregRes.items,
+      totalCount: ldaregRes.totalCount,
+    };
 
     const building = buildBuildingSummary(
       titleRes.items,
@@ -1745,15 +1917,32 @@ export default async function handler(req, res) {
         )
       : { dongList: [], unitsByDong: {} };
 
-    // 특정 동/호가 요청되었거나 소규모 집합건물의 첫 호실 자동 결합
+    // 특정 동/호가 요청되었거나 집합건물의 첫 호실 자동 결합
+    // 대단지(!isCompleteUnitCache)는 초기 선택 호실의 전유공용면적을 dongNm+hoNm으로 1회 정밀 조회해
+    // 처음 표시되는 호실부터 전용/공용면적이 누락 없이 정확하게 채워지도록 보완
     let selectedUnit = null;
+    const resolvedPlatGbCd =
+      exposRes.platGbCd || titleRes.platGbCd || requestedPlat;
+
     if (isCollective && reqHo) {
+      const areaForSelected = isCompleteUnitCache
+        ? exposAreaRes.items
+        : await fetchUnitExposArea(govKey, {
+            sigunguCd,
+            bjdongCd,
+            platGbCd: resolvedPlatGbCd,
+            bun,
+            ji,
+            dongNm: reqDong,
+            hoNm: reqHo,
+          });
       selectedUnit = matchUnitDetails({
         dongNm: reqDong,
         hoNm: reqHo,
         isUndergroundHint: reqIsUg,
         exposItems: exposRes.items,
-        exposAreaItems: exposAreaRes.items,
+        exposAreaItems:
+          areaForSelected.length > 0 ? areaForSelected : exposAreaRes.items,
         ldaregItems: ldaregData.items,
         apartPriceItems: apartPriceRes.items,
         dongTitles: building?.dongTitles || [],
@@ -1763,18 +1952,33 @@ export default async function handler(req, res) {
       const firstDong = unitDirectory.dongList[0];
       const firstUnit = unitDirectory.unitsByDong[firstDong]?.[0];
       if (firstUnit) {
-        selectedUnit =
-          firstUnit.detail ||
-          matchUnitDetails({
+        if (firstUnit.detail) {
+          selectedUnit = firstUnit.detail;
+        } else {
+          const areaForFirst = isCompleteUnitCache
+            ? exposAreaRes.items
+            : await fetchUnitExposArea(govKey, {
+                sigunguCd,
+                bjdongCd,
+                platGbCd: resolvedPlatGbCd,
+                bun,
+                ji,
+                dongNm: firstUnit.dongNm,
+                hoNm: firstUnit.hoNm,
+              });
+          selectedUnit = matchUnitDetails({
             dongNm: firstUnit.dongNm,
             hoNm: firstUnit.hoNm,
             isUndergroundHint: firstUnit.isUnderground,
             exposItems: exposRes.items,
-            exposAreaItems: exposAreaRes.items,
+            exposAreaItems:
+              areaForFirst.length > 0 ? areaForFirst : exposAreaRes.items,
             ldaregItems: ldaregData.items,
             apartPriceItems: apartPriceRes.items,
             dongTitles: building?.dongTitles || [],
           });
+          firstUnit.detail = selectedUnit;
+        }
       }
     }
 
@@ -1828,6 +2032,8 @@ export default async function handler(req, res) {
         titles: titleRes.items.length,
         recaps: recapRes.items.length,
         expos: exposRes.totalCount,
+        exposFetched: exposRes.items.length,
+        exposTruncated: Boolean(exposRes.truncated),
         exposAreas: exposAreaRes.totalCount,
         floors: flrRes.items.length,
         ldareg: ldaregData.totalCount,
