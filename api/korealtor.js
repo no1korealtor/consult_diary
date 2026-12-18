@@ -21,8 +21,9 @@
 const DEFAULT_GOV_KEY =
   "88ec4e85897c086c4c9438db67c35f2bc10d730913b9ba6be67a9ea755e70770";
 const DEFAULT_VWORLD_KEY = "80194C85-0EE3-3220-A3C1-3268AD8756B9";
-const DEFAULT_SUPABASE_URL = "https://yqolkvmrfvumpwlxjimp.supabase.co";
-const DEFAULT_SUPABASE_KEY = "sb_publishable_Y3waCN-Y0LA26BC80eUO-g_Njmuq1Hu";
+// reuni.kr (ter-magazine) 전용 Supabase 프로젝트 — 주소 미저장, 일별 카운트 숫자만 집계
+const DEFAULT_SUPABASE_URL = "https://clzrbyplzjdrrscctcsl.supabase.co";
+const DEFAULT_SUPABASE_KEY = "sb_publishable_SqGXeBJseIB_4hjHB6GZ8g_rF_tv11k";
 
 const GOV_BASE = "https://apis.data.go.kr/1613000/BldRgstHubService";
 const VWORLD_BASE = "https://api.vworld.kr/ned/data";
@@ -161,20 +162,12 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 9000) {
 }
 
 async function callSupabaseStatsRpc(rpcName) {
+  // consult_diary 프로젝트의 일반 SUPABASE_URL과 충돌하지 않도록 전용 env 우선 사용
   const supabaseUrl = (
-    process.env.SUPABASE_URL ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.ediary_SUPABASE_URL ||
-    process.env.NEXT_PUBLIC_ediary_SUPABASE_URL ||
-    DEFAULT_SUPABASE_URL
+    process.env.KOREALTOR_SUPABASE_URL || DEFAULT_SUPABASE_URL
   ).replace(/\/+$/, "");
   const supabaseKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.ediary_SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_ediary_SUPABASE_ANON_KEY ||
-    DEFAULT_SUPABASE_KEY;
+    process.env.KOREALTOR_SUPABASE_KEY || DEFAULT_SUPABASE_KEY;
 
   if (!supabaseUrl || !supabaseKey) return null;
 
