@@ -21,6 +21,8 @@
 const DEFAULT_GOV_KEY =
   "88ec4e85897c086c4c9438db67c35f2bc10d730913b9ba6be67a9ea755e70770";
 const DEFAULT_VWORLD_KEY = "80194C85-0EE3-3220-A3C1-3268AD8756B9";
+const DEFAULT_SUPABASE_URL = "https://yqolkvmrfvumpwlxjimp.supabase.co";
+const DEFAULT_SUPABASE_KEY = "sb_publishable_Y3waCN-Y0LA26BC80eUO-g_Njmuq1Hu";
 
 const GOV_BASE = "https://apis.data.go.kr/1613000/BldRgstHubService";
 const VWORLD_BASE = "https://api.vworld.kr/ned/data";
@@ -155,6 +157,51 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 9000) {
     return { ok: false, status: 0, data: null, error: err?.message || "fetch error" };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function callSupabaseStatsRpc(rpcName) {
+  const supabaseUrl = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.ediary_SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_ediary_SUPABASE_URL ||
+    DEFAULT_SUPABASE_URL
+  ).replace(/\/+$/, "");
+  const supabaseKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.ediary_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_ediary_SUPABASE_ANON_KEY ||
+    DEFAULT_SUPABASE_KEY;
+
+  if (!supabaseUrl || !supabaseKey) return null;
+
+  try {
+    const res = await fetchWithTimeout(
+      `${supabaseUrl}/rest/v1/rpc/${rpcName}`,
+      {
+        method: "POST",
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: "{}",
+      },
+      2500
+    );
+    if (!res.ok || !res.data) return null;
+    const row = Array.isArray(res.data) ? res.data[0] : res.data;
+    if (!row || row.total_count === undefined) return null;
+    return {
+      totalCount: toNum(row.total_count, 0),
+      todayCount: toNum(row.today_count, 0),
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -1520,6 +1567,16 @@ export default async function handler(req, res) {
   const q = req.query || {};
   const mode = cleanStr(q.mode) || "full";
 
+  // ── MODE = stats: 공공데이터 누적 조회 건수 읽기 (주소 정보 일체 미저장) ──
+  if (mode === "stats") {
+    const stats = await callSupabaseStatsRpc("get_korealtor_query_stats");
+    return res.status(200).json({
+      ok: true,
+      mode: "stats",
+      stats,
+    });
+  }
+
   // ── MODE = resolve: 주소 문자열(지번/도로명) → 19자리 PNU 및 법정동·지번 자동 변환 ──
   if (mode === "resolve") {
     const rawAddr = cleanStr(q.q || q.addr);
@@ -2004,6 +2061,16 @@ export default async function handler(req, res) {
       indvdHouseYear: landData.indvdHousingPrice?.stdrYear || "",
     };
 
+    // 공공데이터 본조회 성공 시 단순 누적 건수만 +1 (주소/PNU/호실 일체 미저장)
+    // 빠른 테스트 버튼(sample=1) 및 내부 검증(nocount=1)은 집계 제외
+    let stats = null;
+    const hasPublicData = Boolean(building || landData.landLedger);
+    const shouldCount =
+      hasPublicData && cleanStr(q.sample) !== "1" && cleanStr(q.nocount) !== "1";
+    if (shouldCount) {
+      stats = await callSupabaseStatsRpc("increment_korealtor_query_count");
+    }
+
     return res.status(200).json({
       ok: true,
       mode: "full",
@@ -2028,6 +2095,7 @@ export default async function handler(req, res) {
       selectedUnit,
       riskRadar,
       dataDates,
+      stats,
       counts: {
         titles: titleRes.items.length,
         recaps: recapRes.items.length,
