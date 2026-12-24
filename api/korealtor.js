@@ -80,6 +80,134 @@ const ZONE_LIMITS = {
 };
 
 // ──────────────────────────────────────────────────────────────
+// 부동산 규제지역 고시 테이블 (국토교통부·기획재정부 고시 기준)
+// ※ 투기과열지구·투기지역은 전용 실시간 OpenAPI가 없어 행정구역 코드 기반으로 판별합니다.
+//    정부 고시 변경 시 아래 상수만 업데이트하면 전체 화면·경고 레이더·PDF 검수에 즉시 반영됩니다.
+// ──────────────────────────────────────────────────────────────
+const REGULATION_UPDATED_AT = "2026-12-24";
+const REGULATION_NOTICE_REF = "국토교통부 고시 (2025.10.16 / 2026.07.01 시행 기준)";
+
+// 투기과열지구 (주택법 제63조) — 시·군·구 코드(5자리) 기준
+// - 서울특별시 25개 자치구 전역: sigunguCd 앞 2자리 "11"
+// - 경기도 15개 시·구:
+const SPECULATION_OVERHEATED_SIGUNGU = {
+  "41290": "경기도 과천시",
+  "41210": "경기도 광명시",
+  "41450": "경기도 하남시",
+  "41430": "경기도 의왕시",
+  "41310": "경기도 구리시",
+  "41131": "경기도 성남시 수정구",
+  "41133": "경기도 성남시 중원구",
+  "41135": "경기도 성남시 분당구",
+  "41111": "경기도 수원시 장안구",
+  "41115": "경기도 수원시 팔달구",
+  "41117": "경기도 수원시 영통구",
+  "41173": "경기도 안양시 동안구",
+  "41463": "경기도 용인시 기흥구",
+  "41465": "경기도 용인시 수지구",
+  "41597": "경기도 화성시 동탄구",
+};
+
+// 화성시 일반구 신설(2026.02.01) 이전 구코드(41590)로 조회될 경우를 위한 동탄구 법정동 폴백
+const DONGTAN_DONG_NAMES = [
+  "영천동",
+  "오산동",
+  "여울동",
+  "청계동",
+  "반송동",
+  "석우동",
+  "능동",
+  "중동",
+  "신동",
+  "목동",
+  "산척동",
+  "장지동",
+  "송동",
+  "방교동",
+  "금곡동",
+];
+
+// 2026.07 추가 지정 지역 (토지거래허가구역 ~2027.12.31)
+const LATE_2026_PERMIT_SIGUNGU = new Set(["41310", "41463", "41597"]);
+
+// 토지투기지역 / 주택투기지역 (소득세법 제104조의2) — 현재 전국 지정 0곳 (전면 해제 상태)
+const LAND_SPECULATION_SIGUNGU = {};
+const HOUSING_SPECULATION_SIGUNGU = {};
+
+function evaluateRegulationZones({ sigunguCd, ldCodeNm = "", building = null, flrItems = [] }) {
+  const sig = cleanStr(sigunguCd);
+  const addrCorpus = [ldCodeNm, building?.platPlc, building?.newPlatPlc]
+    .filter(Boolean)
+    .join(" ");
+
+  const isDongtanFallback =
+    sig === "41590" && DONGTAN_DONG_NAMES.some((dong) => addrCorpus.includes(dong));
+
+  let overheatedRegion = "";
+  if (sig.startsWith("11")) {
+    const guMatch = addrCorpus.match(/서울(?:특별시)?\s+([가-힣]+구)/);
+    overheatedRegion = guMatch ? `서울특별시 ${guMatch[1]}` : "서울특별시 (25개 자치구 전역)";
+  } else if (SPECULATION_OVERHEATED_SIGUNGU[sig]) {
+    overheatedRegion = SPECULATION_OVERHEATED_SIGUNGU[sig];
+  } else if (isDongtanFallback) {
+    overheatedRegion = "경기도 화성시 동탄구";
+  }
+
+  const landSpeculation = Boolean(LAND_SPECULATION_SIGUNGU[sig]);
+  const housingSpeculation = Boolean(HOUSING_SPECULATION_SIGUNGU[sig]);
+  const speculationOverheated = Boolean(overheatedRegion);
+
+  const checkedLabels = [];
+  if (landSpeculation) checkedLabels.push("토지투기지역");
+  if (housingSpeculation) checkedLabels.push("주택투기지역");
+  if (speculationOverheated) checkedLabels.push("투기과열지구");
+
+  // 광역 아파트 토지거래허가구역 (서울 25개구 전역 + 경기 15곳)
+  const inBroadPermitRegion = Boolean(overheatedRegion);
+  const isLate2026 = LATE_2026_PERMIT_SIGUNGU.has(sig) || isDongtanFallback;
+  const permitPeriod = inBroadPermitRegion
+    ? isLate2026
+      ? "~2027.12.31"
+      : "~2027.06.30"
+    : "";
+
+  const purposeCorpus = [
+    building?.mainPurpsCdNm,
+    building?.etcPurps,
+    ...(Array.isArray(flrItems)
+      ? flrItems.slice(0, 30).map((f) => `${cleanStr(f.mainPurpsCdNm)} ${cleanStr(f.etcPurps)}`)
+      : []),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const isApartment = /아파트/.test(purposeCorpus);
+  const isMultiFamily = !isApartment && /연립주택|다세대주택/.test(purposeCorpus);
+
+  return {
+    speculation: {
+      landSpeculation,
+      housingSpeculation,
+      speculationOverheated,
+      regionLabel: overheatedRegion,
+      checkedLabels,
+      summaryText: checkedLabels.length > 0 ? checkedLabels.join(", ") : "해당없음",
+      updatedAt: REGULATION_UPDATED_AT,
+      noticeRef: REGULATION_NOTICE_REF,
+    },
+    broadAptPermit: {
+      inRegion: inBroadPermitRegion,
+      regionLabel: overheatedRegion,
+      isApartment,
+      isMultiFamily,
+      period: permitPeriod,
+      applied: inBroadPermitRegion && isApartment,
+      updatedAt: REGULATION_UPDATED_AT,
+    },
+  };
+}
+
+// ──────────────────────────────────────────────────────────────
 // 공통 유틸리티
 // ──────────────────────────────────────────────────────────────
 function cleanStr(v) {
@@ -1095,6 +1223,9 @@ function parseLandAndRegulation({
   landCharItems,
   landPriceItems,
   indvdHouseItems,
+  sigunguCd = "",
+  building = null,
+  flrItems = [],
 }) {
   // 1. 토지대장 (ladfrlList)
   const lad = ladfrlItems[0] || null;
@@ -1251,6 +1382,24 @@ function parseLandAndRegulation({
       }
     : null;
 
+  const regulation = evaluateRegulationZones({
+    sigunguCd,
+    ldCodeNm: landLedger?.ldCodeNm || "",
+    building,
+    flrItems,
+  });
+
+  // V-World 필지 조회에서 누락된 광역 아파트 토지거래허가구역 보강
+  const hasVworldPermit = landTradePermit.length > 0;
+  if (regulation.broadAptPermit.applied && !hasVworldPermit) {
+    landTradePermit.push({
+      name: "토지거래허가구역 (광역 아파트 지정)",
+      code: "GOV_APT_PERMIT",
+      cnflc: `해당 (${regulation.broadAptPermit.period})`,
+      source: "notice",
+    });
+  }
+
   return {
     landLedger,
     landChar,
@@ -1261,6 +1410,9 @@ function parseLandAndRegulation({
       others,
       landTradePermit,
       hasLandTradePermit: landTradePermit.length > 0,
+      hasVworldLandTradePermit: hasVworldPermit,
+      broadAptPermit: regulation.broadAptPermit,
+      speculation: regulation.speculation,
       primaryZoneName,
       statutoryLimits,
       lastUpdtDt: landUseLastUpdt,
@@ -1369,7 +1521,8 @@ function analyzeRiskRadar({ building, selectedUnit, landData, floors = [] }) {
     });
   }
 
-  // 3. 토지거래허가구역 포함/저촉
+  // 3. 토지거래허가구역 포함/저촉 (V-World 필지 조회 + 광역 아파트 지정 교차 판별)
+  const broadPermit = landData?.landUse?.broadAptPermit;
   if (landData?.landUse?.hasLandTradePermit) {
     const cnflcStr = landData.landUse.landTradePermit
       .map((x) => `${x.name}(${x.cnflc})`)
@@ -1379,9 +1532,18 @@ function analyzeRiskRadar({ building, selectedUnit, landData, floors = [] }) {
       level: "danger",
       title: "토지거래허가구역 포함/저촉",
       badge: "토지거래허가구역",
-      summary: `${cnflcStr}에 해당합니다. 매매 시 구청 사전 허가 및 실거주 의무(대지지분 기준 면적 충족 여부 포함) 미안내 시 계약 무효·분쟁 위험이 매우 높습니다.`,
+      summary: `${cnflcStr}에 해당합니다. 매매 시 구청 사전 허가 및 실거주 의무(4개월 내 전입·2년 실거주, 대지지분 기준 면적 충족 여부 포함) 미안내 시 계약 무효·분쟁 위험이 매우 높습니다.`,
       guide:
-        "확인·설명서 ② '토지거래허가구역' 필수 표기 + 매수인 실거주 의무·허가 조건 특약 기재",
+        "확인·설명서 ② '허가·신고 구역 여부' [토지거래허가구역] 체크 + 실거주 의무·허가 조건 특약 기재",
+    });
+  } else if (broadPermit?.inRegion && broadPermit?.isMultiFamily) {
+    risks.push({
+      id: "land_trade_permit",
+      level: "safe",
+      title: "토지거래허가구역 미감지 (비아파트 추가 확인)",
+      badge: "비아파트 확인",
+      summary: `${broadPermit.regionLabel}은 아파트 광역 토지거래허가구역이나 본 물건은 연립·다세대입니다. 동일 단지 내 아파트 1개 동 이상 포함 또는 신속통합기획·재개발 등 개별 지번 지정 여부를 확인하세요.`,
+      guide: "토지이음(eum.go.kr)에서 지번별 개별 허가구역 지정 여부만 최종 확인",
     });
   } else {
     risks.push({
@@ -1389,8 +1551,31 @@ function analyzeRiskRadar({ building, selectedUnit, landData, floors = [] }) {
       level: "safe",
       title: "토지거래허가구역 미해당",
       badge: "허가구역 없음",
-      summary: "토지이용계획 API 조회 기준 토지거래허가구역 지정 내역이 없습니다.",
+      summary: "토지이용계획 API 및 광역 아파트 지정 기준 토지거래허가구역 해당 내역이 없습니다.",
       guide: "최신 고시 변경 가능성만 토지이음(eum.go.kr)에서 최종 확인",
+    });
+  }
+
+  // 3-2. 투기지역 여부 (토지투기지역 / 주택투기지역 / 투기과열지구)
+  const spec = landData?.landUse?.speculation;
+  if (spec?.checkedLabels?.length > 0) {
+    const labelStr = spec.checkedLabels.join(", ");
+    risks.push({
+      id: "speculation_zone",
+      level: "warning",
+      title: `${labelStr} 지정 지역`,
+      badge: spec.checkedLabels.join("·"),
+      summary: `${spec.regionLabel} 소재로 ${labelStr}에 해당합니다 (${spec.updatedAt} 고시 반영). 분양권 전매제한·재건축/재개발 조합원 지위 양도제한 및 대출 규제가 적용됩니다.`,
+      guide: `확인·설명서 ② '투기지역 여부' [${labelStr}] 필수 체크 (토지투기·주택투기지역은 전국 해제 상태)`,
+    });
+  } else if (spec) {
+    risks.push({
+      id: "speculation_zone",
+      level: "safe",
+      title: "투기지역·투기과열지구 미해당",
+      badge: "투기지역 없음",
+      summary: `${spec.updatedAt} 고시 기준 토지투기지역·주택투기지역·투기과열지구 지정 내역이 없습니다.`,
+      guide: "확인·설명서 ② '투기지역 여부' 해당없음 (정부 고시 변동 시 국토부 공고 확인)",
     });
   }
 
@@ -1925,6 +2110,9 @@ export default async function handler(req, res) {
       landCharItems: landCharRes.items,
       landPriceItems: landPriceRes.items,
       indvdHouseItems: indvdHouseRes.items,
+      sigunguCd,
+      building,
+      flrItems: flrRes.items,
     });
 
     // 층별개요 정돈 (일반건축물 필수 + 집합건물 참고)
@@ -2052,6 +2240,7 @@ export default async function handler(req, res) {
         cleanStr(ldaregData.items[0]?.lastUpdtDt),
       apartPriceYear: apartPriceRes.stdrYear || "",
       indvdHouseYear: landData.indvdHousingPrice?.stdrYear || "",
+      regulationUpdatedAt: REGULATION_UPDATED_AT,
     };
 
     // 공공데이터 본조회 성공 시 단순 누적 건수만 +1 (주소/PNU/호실 일체 미저장)
