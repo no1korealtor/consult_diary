@@ -1534,7 +1534,7 @@ function analyzeRiskRadar({ building, selectedUnit, landData, floors = [] }) {
       badge: "토지거래허가구역",
       summary: `${cnflcStr}에 해당합니다. 매매 시 구청 사전 허가 및 실거주 의무(4개월 내 전입·2년 실거주, 대지지분 기준 면적 충족 여부 포함) 미안내 시 계약 무효·분쟁 위험이 매우 높습니다.`,
       guide:
-        "확인·설명서 ② '허가·신고 구역 여부' [토지거래허가구역] 체크 + 실거주 의무·허가 조건 특약 기재",
+        "확인·설명서 ③ '허가·신고 구역 여부' [토지거래허가구역] 체크 + 실거주 의무·허가 조건 특약 기재 (매매·교환 필수 · 임대차는 ③ 생략 가능)",
     });
   } else if (broadPermit?.inRegion && broadPermit?.isMultiFamily) {
     risks.push({
@@ -1566,7 +1566,7 @@ function analyzeRiskRadar({ building, selectedUnit, landData, floors = [] }) {
       title: `${labelStr} 지정 지역`,
       badge: spec.checkedLabels.join("·"),
       summary: `${spec.regionLabel} 소재로 ${labelStr}에 해당합니다 (${spec.updatedAt} 고시 반영). 분양권 전매제한·재건축/재개발 조합원 지위 양도제한 및 대출 규제가 적용됩니다.`,
-      guide: `확인·설명서 ② '투기지역 여부' [${labelStr}] 필수 체크 (토지투기·주택투기지역은 전국 해제 상태)`,
+      guide: `확인·설명서 ③ '투기지역 여부' [${labelStr}] 체크 (매매·교환 필수 · 임대차는 ③ 생략 가능 / 토지·주택투기지역은 전국 해제 상태)`,
     });
   } else if (spec) {
     risks.push({
@@ -1575,7 +1575,7 @@ function analyzeRiskRadar({ building, selectedUnit, landData, floors = [] }) {
       title: "투기지역·투기과열지구 미해당",
       badge: "투기지역 없음",
       summary: `${spec.updatedAt} 고시 기준 토지투기지역·주택투기지역·투기과열지구 지정 내역이 없습니다.`,
-      guide: "확인·설명서 ② '투기지역 여부' 해당없음 (정부 고시 변동 시 국토부 공고 확인)",
+      guide: "확인·설명서 ③ '투기지역 여부' 해당없음 (임대차는 ③ 생략 가능 · 정부 고시 변동 시 국토부 공고 확인)",
     });
   }
 
