@@ -1722,14 +1722,574 @@ function buildUnitDirectory(exposItems, exposAreaItems, ldaregItems, apartPriceI
 }
 
 // ──────────────────────────────────────────────────────────────
-// Vercel Serverless Request Handler
+// CORS 허용 출처 관리 & 모드별 요청 핸들러
 // ──────────────────────────────────────────────────────────────
-export default async function handler(req, res) {
-  // CORS 헤더
-  res.setHeader("Access-Control-Allow-Origin", "*");
+const ALLOWED_EXACT_ORIGINS = new Set([
+  "https://reuni.kr",
+  "https://www.reuni.kr",
+  "https://consult-diary-ea1a.vercel.app",
+  "null", // 로컬 file:// 테스트 허용
+]);
+
+function isAllowedOrigin(origin) {
+  if (!origin) return false;
+  if (ALLOWED_EXACT_ORIGINS.has(origin)) return true;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
+  if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) return true;
+  return false;
+}
+
+function applyCorsHeaders(req, res) {
+  const origin = cleanStr(req?.headers?.origin);
+  if (isAllowedOrigin(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+  }
+  res.setHeader("Vary", "Origin");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
   res.setHeader("Cache-Control", "no-store");
+}
+
+async function handleStatsMode(res) {
+  const stats = await callSupabaseStatsRpc("get_korealtor_query_stats");
+  return res.status(200).json({
+    ok: true,
+    mode: "stats",
+    stats,
+  });
+}
+
+async function searchVworldAddress(vworldKey, queryText, category) {
+  const params = new URLSearchParams({
+    service: "search",
+    request: "search",
+    version: "2.0",
+    crs: "EPSG:4326",
+    size: "5",
+    page: "1",
+    query: queryText,
+    type: "address",
+    category,
+    format: "json",
+    errorformat: "json",
+    key: vworldKey,
+    domain: VWORLD_DOMAIN,
+  });
+  const url = `https://api.vworld.kr/req/search?${params.toString()}`;
+  const r = await fetchWithTimeout(
+    url,
+    { headers: { Referer: VWORLD_DOMAIN, "User-Agent": "Mozilla/5.0" } },
+    8000
+  );
+  if (r.ok && r.data?.response?.status === "OK") {
+    return asArray(r.data.response.result?.items);
+  }
+  return [];
+}
+
+function pnuToFields(pnuStr, parcelAddr = "", roadAddr = "") {
+  const pnuClean = cleanStr(pnuStr).replace(/[^0-9]/g, "");
+  if (pnuClean.length !== 19) return null;
+  return {
+    pnu: pnuClean,
+    sigunguCd: pnuClean.slice(0, 5),
+    bjdongCd: pnuClean.slice(5, 10),
+    mountain: pnuClean[10] === "2" ? "Y" : "N",
+    bun: String(Number(pnuClean.slice(11, 15))),
+    ji: String(Number(pnuClean.slice(15, 19))),
+    jibunAddr: cleanStr(parcelAddr),
+    roadAddr: cleanStr(roadAddr),
+  };
+}
+
+async function handleResolveMode(q, res, { vworldKey }) {
+  const rawAddr = cleanStr(q.q || q.addr);
+  if (!rawAddr || rawAddr.length < 3) {
+    return res
+      .status(400)
+      .json({ ok: false, error: "변환할 주소(q)를 입력해 주세요." });
+  }
+
+  try {
+    let resolved = null;
+    const parcelItems = await searchVworldAddress(vworldKey, rawAddr, "parcel");
+    for (const it of parcelItems) {
+      const parsed = pnuToFields(
+        it.id,
+        it.address?.parcel || rawAddr,
+        it.address?.road || ""
+      );
+      if (parsed) {
+        resolved = parsed;
+        break;
+      }
+    }
+
+    if (!resolved) {
+      const roadItems = await searchVworldAddress(vworldKey, rawAddr, "road");
+      for (const it of roadItems) {
+        const direct = pnuToFields(
+          it.id,
+          it.address?.parcel || "",
+          it.address?.road || rawAddr
+        );
+        if (direct) {
+          resolved = direct;
+          break;
+        }
+        if (it.address?.parcel) {
+          const pItems = await searchVworldAddress(
+            vworldKey,
+            it.address.parcel,
+            "parcel"
+          );
+          for (const pit of pItems) {
+            const parsed = pnuToFields(
+              pit.id,
+              pit.address?.parcel || it.address.parcel,
+              it.address?.road || pit.address?.road || ""
+            );
+            if (parsed) {
+              resolved = parsed;
+              break;
+            }
+          }
+          if (resolved) break;
+        }
+      }
+    }
+
+    if (!resolved) {
+      return res.status(200).json({
+        ok: false,
+        mode: "resolve",
+        error: "주소에 해당하는 필지(PNU)를 자동으로 찾지 못했습니다.",
+      });
+    }
+
+    return res.status(200).json({
+      ok: true,
+      mode: "resolve",
+      resolved,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      mode: "resolve",
+      error: "주소 변환 중 오류가 발생했습니다.",
+      detail: err?.message || String(err),
+    });
+  }
+}
+
+async function handleUnitMode(
+  q,
+  res,
+  { govKey, vworldKey, sigunguCd, bjdongCd, bun, ji, requestedPlat, pnu, reqDong, reqHo, reqIsUg }
+) {
+  if (!reqHo) {
+    return res
+      .status(400)
+      .json({ ok: false, error: "조회할 호수(ho)를 지정해 주세요." });
+  }
+  const reqFlrNo = cleanStr(q.flrNo);
+  const reqFlrGb = cleanStr(q.flrGbCdNm);
+  const reqMgmPk = cleanStr(q.mgmBldrgstPk);
+  const reqViol = cleanStr(q.violBldYn).toUpperCase() === "Y" ? "Y" : "N";
+
+  // 참고: getBrExposInfo는 dongNm/hoNm 필터링을 지원하지 않으므로,
+  // 전유공용면적(getBrExposPubuseAreaInfo)의 dongNm+hoNm 정밀 필터링과
+  // mode=full에서 확보한 전유부 메타(flrNo/flrGbCdNm/mgmBldrgstPk/violBldYn)를 결합한다.
+  const [areaItems, ldaregRes, apartPriceRes] = await Promise.all([
+    fetchUnitExposArea(govKey, {
+      sigunguCd,
+      bjdongCd,
+      platGbCd: requestedPlat,
+      bun,
+      ji,
+      dongNm: reqDong,
+      hoNm: reqHo,
+    }),
+    fetchVworldAllPages(
+      vworldKey,
+      "ldaregList",
+      "ldaregVOList",
+      "ldaregVOList",
+      { pnu, numOfRows: 1000 },
+      { maxPages: 5 }
+    ),
+    fetchVworldLatestYear(
+      vworldKey,
+      "getApartHousingPriceAttr",
+      "apartHousingPrices",
+      pnu,
+      1000,
+      5
+    ),
+  ]);
+
+  const syntheticExpos =
+    reqMgmPk || reqFlrNo || reqFlrGb
+      ? [
+          {
+            dongNm: reqDong,
+            hoNm: reqHo,
+            flrNo: reqFlrNo,
+            flrGbCdNm: reqFlrGb,
+            mgmBldrgstPk: reqMgmPk,
+            violBldYn: reqViol,
+          },
+        ]
+      : [];
+
+  const selectedUnit = matchUnitDetails({
+    dongNm: reqDong,
+    hoNm: reqHo,
+    isUndergroundHint: reqIsUg,
+    exposItems: syntheticExpos,
+    exposAreaItems: areaItems,
+    ldaregItems: ldaregRes.items,
+    apartPriceItems: apartPriceRes.items,
+  });
+
+  return res.status(200).json({
+    ok: true,
+    mode: "unit",
+    pnu,
+    selectedUnit,
+  });
+}
+
+async function handleFullMode(
+  q,
+  res,
+  { govKey, vworldKey, sigunguCd, bjdongCd, bun, ji, requestedPlat, platCandidates, pnu, reqDong, reqHo, reqIsUg }
+) {
+  const baseGov = { sigunguCd, bjdongCd, bun, ji };
+
+  const [
+    titleRes,
+    recapRes,
+    basisRes,
+    exposRes,
+    exposAreaRes,
+    flrRes,
+    ladfrlRes,
+    landUseRes,
+    landCharRes,
+    ldaregRes,
+    landPriceRes,
+    apartPriceRes,
+    indvdHouseRes,
+  ] = await Promise.all([
+    fetchGovAllPages(
+      govKey,
+      "getBrTitleInfo",
+      { ...baseGov, numOfRows: 100 },
+      platCandidates,
+      { maxPages: 5, concurrency: 5 }
+    ),
+    fetchGovWithPlatFallback(
+      govKey,
+      "getBrRecapTitleInfo",
+      { ...baseGov, numOfRows: 10 },
+      platCandidates
+    ),
+    fetchGovEndpoint(govKey, "getBrBasisOulnInfo", {
+      ...baseGov,
+      platGbCd: requestedPlat,
+      numOfRows: 20,
+    }),
+    fetchGovAllPages(
+      govKey,
+      "getBrExposInfo",
+      { ...baseGov, numOfRows: 100 },
+      platCandidates,
+      { maxPages: 50, concurrency: 10 }
+    ),
+    fetchGovAllPages(
+      govKey,
+      "getBrExposPubuseAreaInfo",
+      { ...baseGov, numOfRows: 100 },
+      platCandidates,
+      { maxPages: 5, concurrency: 5, maxTotalToPaginate: 500 }
+    ),
+    fetchGovAllPages(
+      govKey,
+      "getBrFlrOulnInfo",
+      { ...baseGov, numOfRows: 100 },
+      platCandidates,
+      { maxPages: 5, concurrency: 5 }
+    ),
+    fetchVworldEndpoint(vworldKey, "ladfrlList", {
+      pnu,
+      numOfRows: 10,
+      pageNo: 1,
+    }),
+    fetchVworldEndpoint(vworldKey, "getLandUseAttr", {
+      pnu,
+      numOfRows: 100,
+      pageNo: 1,
+    }),
+    fetchVworldLatestYear(
+      vworldKey,
+      "getLandCharacteristics",
+      "landCharacteristicss",
+      pnu,
+      50
+    ),
+    fetchVworldAllPages(
+      vworldKey,
+      "ldaregList",
+      "ldaregVOList",
+      "ldaregVOList",
+      { pnu, numOfRows: 1000 },
+      { maxPages: 5 }
+    ),
+    fetchVworldLatestYear(
+      vworldKey,
+      "getIndvdLandPriceAttr",
+      "indvdLandPrices",
+      pnu,
+      20
+    ),
+    fetchVworldLatestYear(
+      vworldKey,
+      "getApartHousingPriceAttr",
+      "apartHousingPrices",
+      pnu,
+      1000,
+      5
+    ),
+    fetchVworldLatestYear(
+      vworldKey,
+      "getIndvdHousingPriceAttr",
+      "indvdHousingPrices",
+      pnu,
+      20
+    ),
+  ]);
+
+  const ladfrlItems = extractVworldList(
+    ladfrlRes.data,
+    "ladfrlVOList",
+    "ladfrlVOList"
+  ).items;
+  const landUseItems = extractVworldList(landUseRes.data, "landUses").items;
+  const ldaregData = {
+    items: ldaregRes.items,
+    totalCount: ldaregRes.totalCount,
+  };
+
+  const building = buildBuildingSummary(
+    titleRes.items,
+    recapRes.items,
+    basisRes.items
+  );
+
+  const landData = parseLandAndRegulation({
+    ladfrlItems,
+    landUseItems,
+    landCharItems: landCharRes.items,
+    landPriceItems: landPriceRes.items,
+    indvdHouseItems: indvdHouseRes.items,
+    sigunguCd,
+    building,
+    flrItems: flrRes.items,
+  });
+
+  // 층별개요 정돈 (일반건축물 필수 + 집합건물 참고)
+  const floors = flrRes.items
+    .map((it) => ({
+      dongNm: cleanStr(it.dongNm),
+      flrGbCdNm: cleanStr(it.flrGbCdNm),
+      flrNo: toNum(it.flrNo, 0),
+      flrNoNm: cleanStr(it.flrNoNm || `${it.flrNo}층`),
+      strctCdNm: cleanStr(it.strctCdNm || it.etcStrct),
+      mainPurps: cleanStr(it.mainPurpsCdNm),
+      etcPurps: cleanStr(it.etcPurps),
+      mainAtch: cleanStr(it.mainAtchGbCdNm),
+      area: round2(toNum(it.area, 0)),
+    }))
+    .sort((a, b) => {
+      const ugA = a.flrGbCdNm === "지하" ? -1 : a.flrGbCdNm === "옥탑" ? 2 : 1;
+      const ugB = b.flrGbCdNm === "지하" ? -1 : b.flrGbCdNm === "옥탑" ? 2 : 1;
+      if (ugA !== ugB) return ugA - ugB;
+      return a.flrNo - b.flrNo;
+    });
+
+  // 집합건물 동·호 디렉토리 및 캐시 완료 여부 판단
+  const isCollective = Boolean(
+    building?.isCollective || exposRes.items.length > 0
+  );
+  const isCompleteUnitCache =
+    exposAreaRes.totalCount <= exposAreaRes.items.length &&
+    ldaregData.totalCount <= ldaregData.items.length &&
+    apartPriceRes.totalCount <= apartPriceRes.items.length;
+
+  const unitDirectory = isCollective
+    ? buildUnitDirectory(
+        exposRes.items,
+        exposAreaRes.items,
+        ldaregData.items,
+        apartPriceRes.items,
+        building?.dongTitles || [],
+        isCompleteUnitCache
+      )
+    : { dongList: [], unitsByDong: {} };
+
+  // 특정 동/호가 요청되었거나 집합건물의 첫 호실 자동 결합
+  // 대단지(!isCompleteUnitCache)는 초기 선택 호실의 전유공용면적을 dongNm+hoNm으로 1회 정밀 조회해
+  // 처음 표시되는 호실부터 전용/공용면적이 누락 없이 정확하게 채워지도록 보완
+  let selectedUnit = null;
+  const resolvedPlatGbCd =
+    exposRes.platGbCd || titleRes.platGbCd || requestedPlat;
+
+  if (isCollective && reqHo) {
+    const areaForSelected = isCompleteUnitCache
+      ? exposAreaRes.items
+      : await fetchUnitExposArea(govKey, {
+          sigunguCd,
+          bjdongCd,
+          platGbCd: resolvedPlatGbCd,
+          bun,
+          ji,
+          dongNm: reqDong,
+          hoNm: reqHo,
+        });
+    selectedUnit = matchUnitDetails({
+      dongNm: reqDong,
+      hoNm: reqHo,
+      isUndergroundHint: reqIsUg,
+      exposItems: exposRes.items,
+      exposAreaItems:
+        areaForSelected.length > 0 ? areaForSelected : exposAreaRes.items,
+      ldaregItems: ldaregData.items,
+      apartPriceItems: apartPriceRes.items,
+      dongTitles: building?.dongTitles || [],
+    });
+  } else if (isCollective && unitDirectory.dongList.length > 0) {
+    // 기본으로 첫 번째 동·첫 번째 호실을 선택하여 즉시 확인·설명서 항목을 채워 보여줌
+    const firstDong = unitDirectory.dongList[0];
+    const firstUnit = unitDirectory.unitsByDong[firstDong]?.[0];
+    if (firstUnit) {
+      if (firstUnit.detail) {
+        selectedUnit = firstUnit.detail;
+      } else {
+        const areaForFirst = isCompleteUnitCache
+          ? exposAreaRes.items
+          : await fetchUnitExposArea(govKey, {
+              sigunguCd,
+              bjdongCd,
+              platGbCd: resolvedPlatGbCd,
+              bun,
+              ji,
+              dongNm: firstUnit.dongNm,
+              hoNm: firstUnit.hoNm,
+            });
+        selectedUnit = matchUnitDetails({
+          dongNm: firstUnit.dongNm,
+          hoNm: firstUnit.hoNm,
+          isUndergroundHint: firstUnit.isUnderground,
+          exposItems: exposRes.items,
+          exposAreaItems:
+            areaForFirst.length > 0 ? areaForFirst : exposAreaRes.items,
+          ldaregItems: ldaregData.items,
+          apartPriceItems: apartPriceRes.items,
+          dongTitles: building?.dongTitles || [],
+        });
+        firstUnit.detail = selectedUnit;
+      }
+    }
+  }
+
+  const riskRadar = analyzeRiskRadar({
+    building,
+    selectedUnit,
+    landData,
+    floors,
+  });
+
+  // 데이터 기준일 메타정보
+  const dataDates = {
+    queriedAt: new Date().toISOString(),
+    buildingCrtnDay: building?.crtnDay || "",
+    landLedgerUpdt: landData.landLedger?.lastUpdtDt || "",
+    landUseUpdt: landData.landUse?.lastUpdtDt || "",
+    landCharYear: landData.landChar?.stdrYear || "",
+    landPriceYear: landData.landPrice?.stdrYear || "",
+    landShareUpdt:
+      selectedUnit?.landShare?.lastUpdtDt ||
+      cleanStr(ldaregData.items[0]?.lastUpdtDt),
+    apartPriceYear: apartPriceRes.stdrYear || "",
+    indvdHouseYear: landData.indvdHousingPrice?.stdrYear || "",
+    regulationUpdatedAt: REGULATION_UPDATED_AT,
+  };
+
+  // 공공데이터 본조회 성공 시 단순 누적 건수만 +1 (주소/PNU/호실 일체 미저장)
+  // 빠른 테스트 버튼(sample=1) 및 내부 검증(nocount=1)은 집계 제외
+  let stats = null;
+  const hasPublicData = Boolean(building || landData.landLedger);
+  const shouldCount =
+    hasPublicData && cleanStr(q.sample) !== "1" && cleanStr(q.nocount) !== "1";
+  if (shouldCount) {
+    stats = await callSupabaseStatsRpc("increment_korealtor_query_count");
+  }
+
+  return res.status(200).json({
+    ok: true,
+    mode: "full",
+    query: {
+      sigunguCd,
+      bjdongCd,
+      platGbCd: titleRes.platGbCd || requestedPlat,
+      bun,
+      ji,
+      pnu,
+    },
+    isCollective,
+    isCompleteUnitCache,
+    building,
+    land: landData.landLedger,
+    landChar: landData.landChar,
+    landUse: landData.landUse,
+    landPrice: landData.landPrice,
+    indvdHousingPrice: landData.indvdHousingPrice,
+    floors,
+    unitDirectory,
+    selectedUnit,
+    riskRadar,
+    dataDates,
+    stats,
+    counts: {
+      titles: titleRes.items.length,
+      recaps: recapRes.items.length,
+      expos: exposRes.totalCount,
+      exposFetched: exposRes.items.length,
+      exposTruncated: Boolean(exposRes.truncated),
+      exposAreas: exposAreaRes.totalCount,
+      floors: flrRes.items.length,
+      ldareg: ldaregData.totalCount,
+      apartPrices: apartPriceRes.totalCount,
+    },
+    ...(cleanStr(q.debug) === "1"
+      ? {
+          debug: {
+            region: process.env.VERCEL_REGION || "local",
+            ladfrl: { ok: ladfrlRes.ok, status: ladfrlRes.status, error: ladfrlRes.error || null, raw: ladfrlRes.raw || null, keys: ladfrlRes.data ? Object.keys(ladfrlRes.data) : null },
+            landUse: { ok: landUseRes.ok, status: landUseRes.status, error: landUseRes.error || null },
+            ldareg: { ok: ldaregRes.ok, status: ldaregRes.status, error: ldaregRes.error || null },
+          },
+        }
+      : {}),
+  });
+}
+
+// ──────────────────────────────────────────────────────────────
+// Vercel Serverless Request Handler
+// ──────────────────────────────────────────────────────────────
+export default async function handler(req, res) {
+  applyCorsHeaders(req, res);
 
   if (req.method === "OPTIONS") {
     return res.status(200).end();
@@ -1745,134 +2305,11 @@ export default async function handler(req, res) {
   const q = req.query || {};
   const mode = cleanStr(q.mode) || "full";
 
-  // ── MODE = stats: 공공데이터 누적 조회 건수 읽기 (주소 정보 일체 미저장) ──
   if (mode === "stats") {
-    const stats = await callSupabaseStatsRpc("get_korealtor_query_stats");
-    return res.status(200).json({
-      ok: true,
-      mode: "stats",
-      stats,
-    });
+    return handleStatsMode(res);
   }
-
-  // ── MODE = resolve: 주소 문자열(지번/도로명) → 19자리 PNU 및 법정동·지번 자동 변환 ──
   if (mode === "resolve") {
-    const rawAddr = cleanStr(q.q || q.addr);
-    if (!rawAddr || rawAddr.length < 3) {
-      return res
-        .status(400)
-        .json({ ok: false, error: "변환할 주소(q)를 입력해 주세요." });
-    }
-
-    async function searchVworldAddress(queryText, category) {
-      const params = new URLSearchParams({
-        service: "search",
-        request: "search",
-        version: "2.0",
-        crs: "EPSG:4326",
-        size: "5",
-        page: "1",
-        query: queryText,
-        type: "address",
-        category,
-        format: "json",
-        errorformat: "json",
-        key: vworldKey,
-        domain: VWORLD_DOMAIN,
-      });
-      const url = `https://api.vworld.kr/req/search?${params.toString()}`;
-      const r = await fetchWithTimeout(
-        url,
-        { headers: { Referer: VWORLD_DOMAIN, "User-Agent": "Mozilla/5.0" } },
-        8000
-      );
-      if (r.ok && r.data?.response?.status === "OK") {
-        return asArray(r.data.response.result?.items);
-      }
-      return [];
-    }
-
-    function pnuToFields(pnuStr, parcelAddr = "", roadAddr = "") {
-      const pnuClean = cleanStr(pnuStr).replace(/[^0-9]/g, "");
-      if (pnuClean.length !== 19) return null;
-      return {
-        pnu: pnuClean,
-        sigunguCd: pnuClean.slice(0, 5),
-        bjdongCd: pnuClean.slice(5, 10),
-        mountain: pnuClean[10] === "2" ? "Y" : "N",
-        bun: String(Number(pnuClean.slice(11, 15))),
-        ji: String(Number(pnuClean.slice(15, 19))),
-        jibunAddr: cleanStr(parcelAddr),
-        roadAddr: cleanStr(roadAddr),
-      };
-    }
-
-    try {
-      let items = await searchVworldAddress(rawAddr, "parcel");
-      let resolved = null;
-      for (const it of items) {
-        const parsed = pnuToFields(
-          it.id,
-          it.address?.parcel || rawAddr,
-          it.address?.road || ""
-        );
-        if (parsed) {
-          resolved = parsed;
-          break;
-        }
-      }
-
-      if (!resolved) {
-        const roadItems = await searchVworldAddress(rawAddr, "road");
-        for (const it of roadItems) {
-          const direct = pnuToFields(
-            it.id,
-            it.address?.parcel || "",
-            it.address?.road || rawAddr
-          );
-          if (direct) {
-            resolved = direct;
-            break;
-          }
-          if (it.address?.parcel) {
-            const pItems = await searchVworldAddress(it.address.parcel, "parcel");
-            for (const pit of pItems) {
-              const parsed = pnuToFields(
-                pit.id,
-                pit.address?.parcel || it.address.parcel,
-                it.address?.road || pit.address?.road || ""
-              );
-              if (parsed) {
-                resolved = parsed;
-                break;
-              }
-            }
-            if (resolved) break;
-          }
-        }
-      }
-
-      if (!resolved) {
-        return res.status(200).json({
-          ok: false,
-          mode: "resolve",
-          error: "주소에 해당하는 필지(PNU)를 자동으로 찾지 못했습니다.",
-        });
-      }
-
-      return res.status(200).json({
-        ok: true,
-        mode: "resolve",
-        resolved,
-      });
-    } catch (err) {
-      return res.status(500).json({
-        ok: false,
-        mode: "resolve",
-        error: "주소 변환 중 오류가 발생했습니다.",
-        detail: err?.message || String(err),
-      });
-    }
+    return handleResolveMode(q, res, { vworldKey });
   }
 
   const sigunguCd = cleanStr(q.sigunguCd).replace(/[^0-9]/g, "");
@@ -1893,413 +2330,32 @@ export default async function handler(req, res) {
   const bun = bunRaw.padStart(4, "0");
   const ji = jiRaw.padStart(4, "0");
   const requestedPlat = cleanStr(q.platGbCd) || (isMountain ? "1" : "0");
-  const platCandidates = [
-    ...new Set([requestedPlat, "0", "1", "2"]),
-  ];
+  const platCandidates = [...new Set([requestedPlat, "0", "1", "2"])];
   const pnu =
     cleanStr(q.pnu).length === 19
       ? cleanStr(q.pnu)
       : `${sigunguCd}${bjdongCd}${isMountain ? "2" : "1"}${bun}${ji}`;
 
-  const reqDong = cleanStr(q.dong);
-  const reqHo = cleanStr(q.ho);
-  const reqIsUg = cleanStr(q.isUnderground).toUpperCase() === "Y";
+  const commonParams = {
+    govKey,
+    vworldKey,
+    sigunguCd,
+    bjdongCd,
+    bun,
+    ji,
+    requestedPlat,
+    platCandidates,
+    pnu,
+    reqDong: cleanStr(q.dong),
+    reqHo: cleanStr(q.ho),
+    reqIsUg: cleanStr(q.isUnderground).toUpperCase() === "Y",
+  };
 
   try {
-    // ── MODE = unit: 대단지 아파트에서 특정 동·호 선택 시 온디맨드 정밀 결합 ──
     if (mode === "unit") {
-      if (!reqHo) {
-        return res
-          .status(400)
-          .json({ ok: false, error: "조회할 호수(ho)를 지정해 주세요." });
-      }
-      const reqFlrNo = cleanStr(q.flrNo);
-      const reqFlrGb = cleanStr(q.flrGbCdNm);
-      const reqMgmPk = cleanStr(q.mgmBldrgstPk);
-      const reqViol = cleanStr(q.violBldYn).toUpperCase() === "Y" ? "Y" : "N";
-
-      // 참고: getBrExposInfo는 dongNm/hoNm 필터링을 지원하지 않으므로,
-      // 전유공용면적(getBrExposPubuseAreaInfo)의 dongNm+hoNm 정밀 필터링과
-      // mode=full에서 확보한 전유부 메타(flrNo/flrGbCdNm/mgmBldrgstPk/violBldYn)를 결합한다.
-      const [areaItems, ldaregRes, apartPriceRes] = await Promise.all([
-        fetchUnitExposArea(govKey, {
-          sigunguCd,
-          bjdongCd,
-          platGbCd: requestedPlat,
-          bun,
-          ji,
-          dongNm: reqDong,
-          hoNm: reqHo,
-        }),
-        fetchVworldAllPages(
-          vworldKey,
-          "ldaregList",
-          "ldaregVOList",
-          "ldaregVOList",
-          { pnu, numOfRows: 1000 },
-          { maxPages: 5 }
-        ),
-        fetchVworldLatestYear(
-          vworldKey,
-          "getApartHousingPriceAttr",
-          "apartHousingPrices",
-          pnu,
-          1000,
-          5
-        ),
-      ]);
-
-      const syntheticExpos =
-        reqMgmPk || reqFlrNo || reqFlrGb
-          ? [
-              {
-                dongNm: reqDong,
-                hoNm: reqHo,
-                flrNo: reqFlrNo,
-                flrGbCdNm: reqFlrGb,
-                mgmBldrgstPk: reqMgmPk,
-                violBldYn: reqViol,
-              },
-            ]
-          : [];
-
-      const selectedUnit = matchUnitDetails({
-        dongNm: reqDong,
-        hoNm: reqHo,
-        isUndergroundHint: reqIsUg,
-        exposItems: syntheticExpos,
-        exposAreaItems: areaItems,
-        ldaregItems: ldaregRes.items,
-        apartPriceItems: apartPriceRes.items,
-      });
-
-      return res.status(200).json({
-        ok: true,
-        mode: "unit",
-        pnu,
-        selectedUnit,
-      });
+      return await handleUnitMode(q, res, commonParams);
     }
-
-    // ── MODE = full: 건축물대장 5종(+기본개요) + 브이월드 6종 병렬 취합 ──
-    const baseGov = { sigunguCd, bjdongCd, bun, ji };
-
-    const [
-      titleRes,
-      recapRes,
-      basisRes,
-      exposRes,
-      exposAreaRes,
-      flrRes,
-      ladfrlRes,
-      landUseRes,
-      landCharRes,
-      ldaregRes,
-      landPriceRes,
-      apartPriceRes,
-      indvdHouseRes,
-    ] = await Promise.all([
-      fetchGovAllPages(
-        govKey,
-        "getBrTitleInfo",
-        { ...baseGov, numOfRows: 100 },
-        platCandidates,
-        { maxPages: 5, concurrency: 5 }
-      ),
-      fetchGovWithPlatFallback(
-        govKey,
-        "getBrRecapTitleInfo",
-        { ...baseGov, numOfRows: 10 },
-        platCandidates
-      ),
-      fetchGovEndpoint(govKey, "getBrBasisOulnInfo", {
-        ...baseGov,
-        platGbCd: requestedPlat,
-        numOfRows: 20,
-      }),
-      fetchGovAllPages(
-        govKey,
-        "getBrExposInfo",
-        { ...baseGov, numOfRows: 100 },
-        platCandidates,
-        { maxPages: 50, concurrency: 10 }
-      ),
-      fetchGovAllPages(
-        govKey,
-        "getBrExposPubuseAreaInfo",
-        { ...baseGov, numOfRows: 100 },
-        platCandidates,
-        { maxPages: 5, concurrency: 5, maxTotalToPaginate: 500 }
-      ),
-      fetchGovAllPages(
-        govKey,
-        "getBrFlrOulnInfo",
-        { ...baseGov, numOfRows: 100 },
-        platCandidates,
-        { maxPages: 5, concurrency: 5 }
-      ),
-      fetchVworldEndpoint(vworldKey, "ladfrlList", {
-        pnu,
-        numOfRows: 10,
-        pageNo: 1,
-      }),
-      fetchVworldEndpoint(vworldKey, "getLandUseAttr", {
-        pnu,
-        numOfRows: 100,
-        pageNo: 1,
-      }),
-      fetchVworldLatestYear(
-        vworldKey,
-        "getLandCharacteristics",
-        "landCharacteristicss",
-        pnu,
-        50
-      ),
-      fetchVworldAllPages(
-        vworldKey,
-        "ldaregList",
-        "ldaregVOList",
-        "ldaregVOList",
-        { pnu, numOfRows: 1000 },
-        { maxPages: 5 }
-      ),
-      fetchVworldLatestYear(
-        vworldKey,
-        "getIndvdLandPriceAttr",
-        "indvdLandPrices",
-        pnu,
-        20
-      ),
-      fetchVworldLatestYear(
-        vworldKey,
-        "getApartHousingPriceAttr",
-        "apartHousingPrices",
-        pnu,
-        1000,
-        5
-      ),
-      fetchVworldLatestYear(
-        vworldKey,
-        "getIndvdHousingPriceAttr",
-        "indvdHousingPrices",
-        pnu,
-        20
-      ),
-    ]);
-
-    const ladfrlItems = extractVworldList(
-      ladfrlRes.data,
-      "ladfrlVOList",
-      "ladfrlVOList"
-    ).items;
-    const landUseItems = extractVworldList(landUseRes.data, "landUses").items;
-    const ldaregData = {
-      items: ldaregRes.items,
-      totalCount: ldaregRes.totalCount,
-    };
-
-    const building = buildBuildingSummary(
-      titleRes.items,
-      recapRes.items,
-      basisRes.items
-    );
-
-    const landData = parseLandAndRegulation({
-      ladfrlItems,
-      landUseItems,
-      landCharItems: landCharRes.items,
-      landPriceItems: landPriceRes.items,
-      indvdHouseItems: indvdHouseRes.items,
-      sigunguCd,
-      building,
-      flrItems: flrRes.items,
-    });
-
-    // 층별개요 정돈 (일반건축물 필수 + 집합건물 참고)
-    const floors = flrRes.items
-      .map((it) => ({
-        dongNm: cleanStr(it.dongNm),
-        flrGbCdNm: cleanStr(it.flrGbCdNm),
-        flrNo: toNum(it.flrNo, 0),
-        flrNoNm: cleanStr(it.flrNoNm || `${it.flrNo}층`),
-        strctCdNm: cleanStr(it.strctCdNm || it.etcStrct),
-        mainPurps: cleanStr(it.mainPurpsCdNm),
-        etcPurps: cleanStr(it.etcPurps),
-        mainAtch: cleanStr(it.mainAtchGbCdNm),
-        area: round2(toNum(it.area, 0)),
-      }))
-      .sort((a, b) => {
-        const ugA = a.flrGbCdNm === "지하" ? -1 : a.flrGbCdNm === "옥탑" ? 2 : 1;
-        const ugB = b.flrGbCdNm === "지하" ? -1 : b.flrGbCdNm === "옥탑" ? 2 : 1;
-        if (ugA !== ugB) return ugA - ugB;
-        return a.flrNo - b.flrNo;
-      });
-
-    // 집합건물 동·호 디렉토리 및 캐시 완료 여부 판단
-    const isCollective = Boolean(
-      building?.isCollective || exposRes.items.length > 0
-    );
-    const isCompleteUnitCache =
-      exposAreaRes.totalCount <= exposAreaRes.items.length &&
-      ldaregData.totalCount <= ldaregData.items.length &&
-      apartPriceRes.totalCount <= apartPriceRes.items.length;
-
-    const unitDirectory = isCollective
-      ? buildUnitDirectory(
-          exposRes.items,
-          exposAreaRes.items,
-          ldaregData.items,
-          apartPriceRes.items,
-          building?.dongTitles || [],
-          isCompleteUnitCache
-        )
-      : { dongList: [], unitsByDong: {} };
-
-    // 특정 동/호가 요청되었거나 집합건물의 첫 호실 자동 결합
-    // 대단지(!isCompleteUnitCache)는 초기 선택 호실의 전유공용면적을 dongNm+hoNm으로 1회 정밀 조회해
-    // 처음 표시되는 호실부터 전용/공용면적이 누락 없이 정확하게 채워지도록 보완
-    let selectedUnit = null;
-    const resolvedPlatGbCd =
-      exposRes.platGbCd || titleRes.platGbCd || requestedPlat;
-
-    if (isCollective && reqHo) {
-      const areaForSelected = isCompleteUnitCache
-        ? exposAreaRes.items
-        : await fetchUnitExposArea(govKey, {
-            sigunguCd,
-            bjdongCd,
-            platGbCd: resolvedPlatGbCd,
-            bun,
-            ji,
-            dongNm: reqDong,
-            hoNm: reqHo,
-          });
-      selectedUnit = matchUnitDetails({
-        dongNm: reqDong,
-        hoNm: reqHo,
-        isUndergroundHint: reqIsUg,
-        exposItems: exposRes.items,
-        exposAreaItems:
-          areaForSelected.length > 0 ? areaForSelected : exposAreaRes.items,
-        ldaregItems: ldaregData.items,
-        apartPriceItems: apartPriceRes.items,
-        dongTitles: building?.dongTitles || [],
-      });
-    } else if (isCollective && unitDirectory.dongList.length > 0) {
-      // 기본으로 첫 번째 동·첫 번째 호실을 선택하여 즉시 확인·설명서 항목을 채워 보여줌
-      const firstDong = unitDirectory.dongList[0];
-      const firstUnit = unitDirectory.unitsByDong[firstDong]?.[0];
-      if (firstUnit) {
-        if (firstUnit.detail) {
-          selectedUnit = firstUnit.detail;
-        } else {
-          const areaForFirst = isCompleteUnitCache
-            ? exposAreaRes.items
-            : await fetchUnitExposArea(govKey, {
-                sigunguCd,
-                bjdongCd,
-                platGbCd: resolvedPlatGbCd,
-                bun,
-                ji,
-                dongNm: firstUnit.dongNm,
-                hoNm: firstUnit.hoNm,
-              });
-          selectedUnit = matchUnitDetails({
-            dongNm: firstUnit.dongNm,
-            hoNm: firstUnit.hoNm,
-            isUndergroundHint: firstUnit.isUnderground,
-            exposItems: exposRes.items,
-            exposAreaItems:
-              areaForFirst.length > 0 ? areaForFirst : exposAreaRes.items,
-            ldaregItems: ldaregData.items,
-            apartPriceItems: apartPriceRes.items,
-            dongTitles: building?.dongTitles || [],
-          });
-          firstUnit.detail = selectedUnit;
-        }
-      }
-    }
-
-    const riskRadar = analyzeRiskRadar({
-      building,
-      selectedUnit,
-      landData,
-      floors,
-    });
-
-    // 데이터 기준일 메타정보
-    const dataDates = {
-      queriedAt: new Date().toISOString(),
-      buildingCrtnDay: building?.crtnDay || "",
-      landLedgerUpdt: landData.landLedger?.lastUpdtDt || "",
-      landUseUpdt: landData.landUse?.lastUpdtDt || "",
-      landCharYear: landData.landChar?.stdrYear || "",
-      landPriceYear: landData.landPrice?.stdrYear || "",
-      landShareUpdt:
-        selectedUnit?.landShare?.lastUpdtDt ||
-        cleanStr(ldaregData.items[0]?.lastUpdtDt),
-      apartPriceYear: apartPriceRes.stdrYear || "",
-      indvdHouseYear: landData.indvdHousingPrice?.stdrYear || "",
-      regulationUpdatedAt: REGULATION_UPDATED_AT,
-    };
-
-    // 공공데이터 본조회 성공 시 단순 누적 건수만 +1 (주소/PNU/호실 일체 미저장)
-    // 빠른 테스트 버튼(sample=1) 및 내부 검증(nocount=1)은 집계 제외
-    let stats = null;
-    const hasPublicData = Boolean(building || landData.landLedger);
-    const shouldCount =
-      hasPublicData && cleanStr(q.sample) !== "1" && cleanStr(q.nocount) !== "1";
-    if (shouldCount) {
-      stats = await callSupabaseStatsRpc("increment_korealtor_query_count");
-    }
-
-    return res.status(200).json({
-      ok: true,
-      mode: "full",
-      query: {
-        sigunguCd,
-        bjdongCd,
-        platGbCd: titleRes.platGbCd || requestedPlat,
-        bun,
-        ji,
-        pnu,
-      },
-      isCollective,
-      isCompleteUnitCache,
-      building,
-      land: landData.landLedger,
-      landChar: landData.landChar,
-      landUse: landData.landUse,
-      landPrice: landData.landPrice,
-      indvdHousingPrice: landData.indvdHousingPrice,
-      floors,
-      unitDirectory,
-      selectedUnit,
-      riskRadar,
-      dataDates,
-      stats,
-      counts: {
-        titles: titleRes.items.length,
-        recaps: recapRes.items.length,
-        expos: exposRes.totalCount,
-        exposFetched: exposRes.items.length,
-        exposTruncated: Boolean(exposRes.truncated),
-        exposAreas: exposAreaRes.totalCount,
-        floors: flrRes.items.length,
-        ldareg: ldaregData.totalCount,
-        apartPrices: apartPriceRes.totalCount,
-      },
-      ...(cleanStr(q.debug) === "1"
-        ? {
-            debug: {
-              region: process.env.VERCEL_REGION || "local",
-              ladfrl: { ok: ladfrlRes.ok, status: ladfrlRes.status, error: ladfrlRes.error || null, raw: ladfrlRes.raw || null, keys: ladfrlRes.data ? Object.keys(ladfrlRes.data) : null },
-              landUse: { ok: landUseRes.ok, status: landUseRes.status, error: landUseRes.error || null },
-              ldareg: { ok: ldaregRes.ok, status: ldaregRes.status, error: ldaregRes.error || null },
-            },
-          }
-        : {}),
-    });
+    return await handleFullMode(q, res, commonParams);
   } catch (err) {
     return res.status(500).json({
       ok: false,
@@ -2308,3 +2364,11 @@ export default async function handler(req, res) {
     });
   }
 }
+
+export {
+  evaluateRegulationZones,
+  analyzeRiskRadar,
+  isAllowedOrigin,
+  applyCorsHeaders,
+  pnuToFields,
+};
